@@ -1,0 +1,15 @@
+[package]
+name = "cat-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cat-core.workspace = true
+cat-render.workspace = true
+cat-platform.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rodio.workspace = true
+eframe.workspace = true
+windows.workspace = true

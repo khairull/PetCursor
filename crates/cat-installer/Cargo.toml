@@ -1,0 +1,8 @@
+[package]
+name = "cat-installer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eframe.workspace = true
+windows.workspace = true

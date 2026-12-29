@@ -1,0 +1,7 @@
+/target/
+/target-out/
+/msix/stage/
+*.exe
+*.msix
+*.pdb
+*.log
