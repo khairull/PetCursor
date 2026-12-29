@@ -25,7 +25,11 @@ cat-cursor-rs/
 │   ├── cat-render/         # wgpu 3D-shaded capsule/mesh renderer & offscreen PNG/ICO generator
 │   ├── cat-platform/       # Win32 layered overlay, DPI awareness, raw input, cursor, audio meter
 │   ├── cat-app/            # Main overlay loop, system tray, hotkey, sound player, Studio UI
-│   └── cat-installer/      # Single-executable x64 Windows installer & uninstaller
+│   ├── cat-installer/      # Single-executable x64 Windows installer & uninstaller
+│   └── pocket-paws-jni/    # Android JNI bridge (wgpu surface + cat-core engine)
+├── android/                # Native Android app (Kotlin, Jetpack Compose, Overlay Service)
+├── scripts/                # Cross-compile scripts (cargo-ndk for Android .so)
+├── docs/                   # Android roadmap & Play Store privacy policy draft
 └── msix/                   # Microsoft Store MSIX manifest, assets, and packaging script
 ```
 
@@ -52,4 +56,15 @@ copy target-out\release\cat-installer.exe CatCursor-Setup-x64.exe
 
 # 3. Package Microsoft Store MSIX (optional)
 powershell -ExecutionPolicy Bypass -File msix\build-msix.ps1
+```
+
+## Build & Run (Android)
+
+```powershell
+# 1. Build Rust JNI libraries (arm64-v8a, armeabi-v7a, x86_64) with 16 KB page alignment
+.\scripts\build-rust.ps1
+
+# 2. Build Android debug APK
+cd android
+.\gradlew.bat assembleDebug
 ```

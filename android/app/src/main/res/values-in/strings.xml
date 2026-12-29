@@ -1,0 +1,76 @@
+<resources>
+    <string name="app_name">My Pocket Paws</string>
+    <string name="tile_label">Pocket Paws</string>
+    <string name="notif_channel_name">Teman Layar Pocket Paws</string>
+    <string name="notif_channel_desc">Menjaga teman peliharaan layar tetap aktif.</string>
+    <string name="notif_title">My Pocket Paws aktif</string>
+
+    <string name="notif_listener_label">My Pocket Paws (Reaksi Notifikasi Opsional)</string>
+    <string name="studio_subtitle">Teman lucu di layarmu</string>
+    <string name="status_active">Aktif</string>
+    <string name="status_resting">Istirahat</string>
+
+    <string name="tab_studio">Studio Pet</string>
+    <string name="tab_settings">Pengaturan</string>
+
+    <string name="permission_title">Izin Tampil di Atas Aplikasi</string>
+    <string name="permission_disclosure">My Pocket Paws butuh izin \"Tampil di atas aplikasi lain\" semata-mata agar pet bisa muncul di layar. Sentuhan lain tetap tembus normal dan pet menghindari keyboard. Nol data dikumpulkan.</string>
+    <string name="permission_grant_btn">Izinkan Overlay</string>
+
+    <string name="start_pet">Panggil ke Layar</string>
+    <string name="stop_pet">Istirahatkan</string>
+    <string name="hide_pet">Sembunyi</string>
+    <string name="show_pet">Tampilkan</string>
+    <string name="laser_play_btn">Main Laser</string>
+    <string name="laser_exit_pill">🎯 Mode Laser · Ketuk di sini untuk selesai</string>
+    <string name="laser_tip">Tips: Ketuk 2× pada pet di layar mana saja untuk membuka Mode Laser dan ajak main kejar titik merah tepat di ujung jarimu!</string>
+
+    <string name="section_character">Koleksi Teman</string>
+    <string name="section_customize">Kustomisasi Gaya</string>
+    <string name="customize_reset">Reset</string>
+    <string name="customize_animal">Jenis Hewan</string>
+    <string name="customize_pattern">Pola Bulu</string>
+    <string name="customize_accessory">Aksesoris</string>
+    <string name="customize_fur_color">Warna Bulu</string>
+    <string name="customize_fur2_color">Warna Pola</string>
+    <string name="customize_eye_color">Warna Mata</string>
+    <string name="customize_acc_color">Warna Aksesoris</string>
+    <string name="customize_toy">Mainan Pet</string>
+    <string name="customize_power">Efek Kekuatan</string>
+    <string name="section_toys_powers">Mainan &amp; Efek Kekuatan</string>
+    <string name="section_motion_kb">Gaya Gerak &amp; Keyboard</string>
+    <string name="section_comfort_all">Ukuran, Suara &amp; Reaksi HP</string>
+    <string name="custom_photo_card">Pakai Foto Sendiri</string>
+    <string name="custom_photo_desc">Ubah foto galeri (misal foto kucing aslimu) jadi stiker pet di layar</string>
+    <string name="custom_photo_pick">Pilih Foto dari Galeri</string>
+
+    <string name="section_movement">Gaya Gerak</string>
+    <string name="mode_tap_title">Mode Tap</string>
+    <string name="mode_tap_desc">Kejar tap (titik tepat via Mode Laser)</string>
+    <string name="mode_roam_title">Jalan-Jalan</string>
+    <string name="mode_roam_desc">Jalan &amp; main bebas tanpa mengikuti tap</string>
+
+    <string name="section_keyboard">Saat Mengetik</string>
+    <string name="kb_sit_title">Nongkrong di Atas</string>
+    <string name="kb_sit_desc">Duduk tenang di atas toolbar keyboard</string>
+    <string name="kb_hide_title">Sembunyi Otomatis</string>
+    <string name="kb_hide_desc">Menghilang halus selama mengetik</string>
+
+    <string name="section_preferences">Kenyamanan &amp; Perawatan</string>
+    <string name="pref_size">Ukuran Pet</string>
+    <string name="pref_sound_title">Suara Pintar</string>
+    <string name="pref_sound_desc">Otomatis diam saat Senyap, telepon, atau media</string>
+    <string name="pref_sound_volume">Volume Suara Pet</string>
+    <string name="pref_battery_title">Mood Baterai &amp; Charger</string>
+    <string name="pref_battery_desc">Ngantuk di bawah 20% · semangat saat dicas</string>
+    <string name="pref_shake_title">Reaksi Goyang HP</string>
+    <string name="pref_shake_desc">Goyang HP pelan agar pet berguling lucu</string>
+    <string name="pref_fullscreen_title">Sembunyi di Video &amp; Game Fullscreen</string>
+    <string name="pref_fullscreen_desc">Otomatis sembunyi saat nonton layar penuh atau main game</string>
+    <string name="pref_notif_title">Reaksi Notifikasi (Opsional)</string>
+    <string name="pref_notif_desc">Pet nengok saat ada notif masuk (lokal, tidak membaca isi pesan)</string>
+    <string name="pref_notif_grant">Aktifkan Akses Notifikasi</string>
+    <string name="preview_hint">Ketuk aku untuk elus!</string>
+    <string name="about_footer">Gratis &amp; offline · Tanpa iklan · Tanpa pelacakan data</string>
+    <string name="privacy_policy_btn">Kebijakan Privasi</string>
+</resources>

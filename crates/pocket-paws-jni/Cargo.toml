@@ -1,0 +1,25 @@
+[package]
+name = "pocket-paws-jni"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "pocket_paws_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cat-core.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+cat-render.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+raw-window-handle.workspace = true
+log.workspace = true
+jni.workspace = true
+ndk-sys.workspace = true
+android_logger.workspace = true

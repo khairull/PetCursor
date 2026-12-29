@@ -1,0 +1,76 @@
+<resources>
+    <string name="app_name">My Pocket Paws</string>
+    <string name="tile_label">Pocket Paws</string>
+    <string name="notif_channel_name">Pocket Paws Companion</string>
+    <string name="notif_channel_desc">Keeps your screen pet alive on screen.</string>
+    <string name="notif_title">My Pocket Paws aktif</string>
+
+    <string name="notif_listener_label">My Pocket Paws (Optional Notification Reaction)</string>
+    <string name="studio_subtitle">Your cozy screen buddy</string>
+    <string name="status_active">Active</string>
+    <string name="status_resting">Resting</string>
+
+    <string name="tab_studio">Pet Studio</string>
+    <string name="tab_settings">Settings</string>
+
+    <string name="permission_title">Display Over Other Apps</string>
+    <string name="permission_disclosure">My Pocket Paws needs the \"Display over other apps\" permission solely to show your animated pet on screen. All touches pass through normally and the pet avoids your keyboard. Zero data collected.</string>
+    <string name="permission_grant_btn">Allow Overlay</string>
+
+    <string name="start_pet">Call Pet to Screen</string>
+    <string name="stop_pet">Rest</string>
+    <string name="hide_pet">Hide</string>
+    <string name="show_pet">Show</string>
+    <string name="laser_play_btn">Laser Play</string>
+    <string name="laser_exit_pill">🎯 Laser Mode · Tap here to exit</string>
+    <string name="laser_tip">Tip: Double-tap your pet anywhere on screen to launch Laser Mode and let it chase your fingertip!</string>
+
+    <string name="section_character">Pet Collection</string>
+    <string name="section_customize">Make It Yours</string>
+    <string name="customize_reset">Reset</string>
+    <string name="customize_animal">Species</string>
+    <string name="customize_pattern">Coat Pattern</string>
+    <string name="customize_accessory">Accessory</string>
+    <string name="customize_fur_color">Main Fur</string>
+    <string name="customize_fur2_color">Pattern Fur</string>
+    <string name="customize_eye_color">Eyes</string>
+    <string name="customize_acc_color">Accessory Color</string>
+    <string name="customize_toy">Play Toy</string>
+    <string name="customize_power">Spark Power</string>
+    <string name="section_toys_powers">Toys &amp; Spark Powers</string>
+    <string name="section_motion_kb">Movement &amp; Keyboard</string>
+    <string name="section_comfort_all">Size, Sound &amp; Phone Reactions</string>
+    <string name="custom_photo_card">Use My Own Photo</string>
+    <string name="custom_photo_desc">Turn any gallery photo (e.g. your real pet) into a floating screen sticker</string>
+    <string name="custom_photo_pick">Pick Photo from Gallery</string>
+
+    <string name="section_movement">Movement Style</string>
+    <string name="mode_tap_title">Tap &amp; Nap</string>
+    <string name="mode_tap_desc">Chases taps (pinpoint in Laser Mode)</string>
+    <string name="mode_roam_title">Free Roam</string>
+    <string name="mode_roam_desc">Wanders &amp; plays freely without chasing taps</string>
+
+    <string name="section_keyboard">When Typing</string>
+    <string name="kb_sit_title">Perch Above</string>
+    <string name="kb_sit_desc">Sits calmly above the keyboard toolbar</string>
+    <string name="kb_hide_title">Auto-Hide</string>
+    <string name="kb_hide_desc">Fades out gently until you finish typing</string>
+
+    <string name="section_preferences">Comfort &amp; Care</string>
+    <string name="pref_size">Pet Size</string>
+    <string name="pref_sound_title">Smart Sounds</string>
+    <string name="pref_sound_desc">Auto-mutes on Silent, calls, or media</string>
+    <string name="pref_sound_volume">Pet Sound Volume</string>
+    <string name="pref_battery_title">Battery &amp; Charger Moods</string>
+    <string name="pref_battery_desc">Sleepy below 20% · joyful when charging</string>
+    <string name="pref_shake_title">Shake to Tumble</string>
+    <string name="pref_shake_desc">Shake phone gently to make your pet roll playfully</string>
+    <string name="pref_fullscreen_title">Hide in Fullscreen Video &amp; Games</string>
+    <string name="pref_fullscreen_desc">Auto-hides while watching fullscreen videos or gaming</string>
+    <string name="pref_notif_title">Notification Reaction (Optional)</string>
+    <string name="pref_notif_desc">Pet perks up on incoming notifications (local-only, never reads text)</string>
+    <string name="pref_notif_grant">Enable Notification Access</string>
+    <string name="preview_hint">Tap me for pets!</string>
+    <string name="about_footer">Free &amp; offline · Zero ads · Zero data collected</string>
+    <string name="privacy_policy_btn">Privacy Policy</string>
+</resources>

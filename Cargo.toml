@@ -6,6 +6,7 @@ members = [
     "crates/cat-platform",
     "crates/cat-app",
     "crates/cat-installer",
+    "crates/pocket-paws-jni",
 ]
 
 [workspace.package]
@@ -26,6 +27,11 @@ pollster = "0.4"
 png = "0.17"
 rodio = { version = "0.20", default-features = false, features = ["wav"] }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+jni = "0.21"
+ndk-sys = "0.6"
+raw-window-handle = "0.6"
+log = "0.4"
+android_logger = "0.14"
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

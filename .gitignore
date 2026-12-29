@@ -1,7 +1,15 @@
 /target/
 /target-out/
 /msix/stage/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/keystore.properties
 *.exe
 *.msix
+*.apk
+*.aab
+*.so
 *.pdb
 *.log
