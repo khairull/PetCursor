@@ -27,8 +27,10 @@ pub struct Follower {
     pub anim: Animator,
     pub pos: DVec2,
     pub size: f64,
+    pub cursor_distance: f64,
     pub allow_sleep: bool,
     pub toy: Plaything,
+    pub random_acts: Vec<Act>,
     pub calm: f64,
     play_from: f64,
     play_for: f64,
@@ -51,6 +53,11 @@ pub struct Follower {
     wanted: f32,
     dragging: bool,
     was_away: bool,
+    away_offset: DVec2,
+    away_timer: f64,
+    away_next_move: f64,
+    away_facing: f32,
+    away_act: Act,
     reversals: Vec<(f64, f64)>,
 }
 
@@ -66,8 +73,20 @@ impl Follower {
             anim: Animator::default(),
             pos: DVec2::new(400.0, 400.0),
             size: 1.0,
+            cursor_distance: 33.0,
             allow_sleep: true,
             toy: Plaything::None,
+            random_acts: vec![
+                Act::Play,
+                Act::Knead,
+                Act::Sneeze,
+                Act::ChaseTail,
+                Act::Backflip,
+                Act::Jump,
+                Act::Yawn,
+                Act::Wave,
+                Act::Dance,
+            ],
             calm: 0.0,
             play_from: 2.5,
             play_for: 16.0,
@@ -90,6 +109,11 @@ impl Follower {
             wanted: -2.3,
             dragging: false,
             was_away: false,
+            away_offset: DVec2::ZERO,
+            away_timer: 0.0,
+            away_next_move: 2.0,
+            away_facing: -0.8,
+            away_act: Act::Play,
             reversals: Vec::new(),
         }
     }
@@ -171,8 +195,23 @@ impl Follower {
             self.cooldown = 3.0;
         }
 
+        let is_away = m.away_spot.is_some();
+        let away_changed = is_away != self.was_away;
+        self.was_away = is_away;
+        if is_away {
+            if away_changed {
+                self.away_offset = DVec2::ZERO;
+                self.away_timer = 0.0;
+                self.away_next_move = random_range(1.6, 2.8);
+                self.away_facing = if random_range(0.0, 2.0) < 1.0 { -0.8 } else { -2.35 };
+                self.away_act = Act::Play;
+            } else {
+                self.away_timer += dt;
+            }
+        }
+
         // Heading & position
-        let active_p = m.away_spot.unwrap_or(m.p);
+        let active_p = m.away_spot.map_or(m.p, |spot| spot + self.away_offset);
         let to = active_p - self.pos;
         let dist = to.length();
         let tail = self.trail.unwrap_or(active_p);
@@ -184,7 +223,9 @@ impl Follower {
         if leash > reach_leash {
             self.trail = Some(active_p - p_vec / leash * reach_leash);
             self.wanted = (p_vec.y / 0.62).atan2(p_vec.x) as f32;
-        } else if self.idle > 0.35 && (!m.left || m.away_spot.is_some()) && act != Act::Fall && act != Act::Purr {
+        } else if is_away {
+            self.wanted = self.away_facing;
+        } else if self.idle > 0.35 && !m.left && act != Act::Fall && act != Act::Purr {
             self.wanted = if self.wanted.cos() <= 0.0 {
                 -2.35
             } else {
@@ -210,9 +251,16 @@ impl Follower {
             self.anim.turn_rate = 0.0;
         }
 
-        let g = Rig::project_ground(self.anim.heading.cos() * 33.0, self.anim.heading.sin() * 33.0);
-        let (target_x, target_y) = if let Some(spot) = m.away_spot {
-            (spot.x, spot.y)
+        let gap_d = self.cursor_distance.clamp(8.0, 150.0) as f32;
+        let g = Rig::project_ground(self.anim.heading.cos() * gap_d, self.anim.heading.sin() * gap_d);
+        let (target_x, target_y) = if act == Act::ChaseTail && !self.anim.finished() {
+            let a = (self.anim.heading + self.anim.spin()) as f64;
+            (
+                active_p.x + a.cos() * 16.0 * k,
+                active_p.y + a.sin() * 10.0 * k,
+            )
+        } else if m.away_spot.is_some() {
+            (active_p.x, active_p.y)
         } else {
             let tx = m.p.x - g.x as f64 * k;
             let ty = if let Some(py) = m.perch_y {
@@ -268,9 +316,34 @@ impl Follower {
             self.scroll_idle + dt
         };
         let moving = unit > 26.0 || err > 9.0 * k;
-        let is_away = m.away_spot.is_some();
-        let away_changed = is_away != self.was_away;
-        self.was_away = is_away;
+
+        if is_away && !away_changed && !moving && self.away_timer >= self.away_next_move {
+            self.away_next_move = self.away_timer + random_range(2.0, 4.2);
+            self.away_offset = DVec2::new(
+                random_range(-42.0, 42.0) * k,
+                random_range(-24.0, 28.0) * k,
+            );
+            let facings = [-2.65_f32, -2.25, -1.57, -0.85, -0.45];
+            let fi = (random_range(0.0, facings.len() as f64) as usize).min(facings.len() - 1);
+            self.away_facing = facings[fi];
+            if self.random_acts.is_empty() {
+                self.away_act = Act::Sit;
+            } else {
+                let ai = (random_range(0.0, self.random_acts.len() as f64) as usize)
+                    .min(self.random_acts.len() - 1);
+                self.away_act = self.random_acts[ai];
+            }
+            if self.away_act == Act::Play {
+                self.anim.toys = if self.toy != Plaything::None {
+                    self.toy
+                } else {
+                    Plaything::Yarn
+                };
+            }
+            if self.away_act.duration().is_some() {
+                self.anim.play(self.away_act, true);
+            }
+        }
 
         if away_changed {
             self.anim.play(Act::Jump, true);
@@ -315,14 +388,21 @@ impl Follower {
                 self.cue = Some(Act::Roll);
             }
             self.anim.play(Act::Roll, false);
+        } else if !is_away && unit > 950.0 && self.idle > 1.5 && self.cooldown <= 0.0 {
+            self.cooldown = 3.5;
+            self.anim.play(Act::Startle, true);
         } else if moving {
             if act == Act::Sleep && self.anim.t > 3.0 && dist < 90.0 * k {
                 self.anim.play(Act::Wake, false);
             } else if is_away {
-                if act == Act::Run && err > 180.0 * k && self.anim.t > 0.45 {
-                    self.anim.play(Act::Jump, true);
+                if err > 65.0 * k {
+                    if act == Act::Run && err > 180.0 * k && self.anim.t > 0.45 {
+                        self.anim.play(Act::Jump, true);
+                    } else {
+                        self.anim.play(Act::Run, false);
+                    }
                 } else {
-                    self.anim.play(Act::Run, false);
+                    self.anim.play(Act::Walk, false);
                 }
             } else {
                 let run_thresh = if act == Act::Run { 190.0 } else { 260.0 };
@@ -341,20 +421,32 @@ impl Follower {
             self.anim.play(Act::Dance, false);
         } else if act == Act::Sleep && self.idle < 0.1 {
             self.anim.play(Act::Wake, false);
+        } else if is_away {
+            if self.away_act == Act::Play {
+                self.anim.toys = if self.toy != Plaything::None {
+                    self.toy
+                } else {
+                    Plaything::Yarn
+                };
+            }
+            self.anim.play(self.away_act, false);
         } else if self.idle > (if self.toy == Plaything::None { 40.0 } else { 80.0 })
             && self.allow_sleep
         {
             self.anim.play(Act::Sleep, false);
         } else if self.idle > self.next_trick && self.idle < 30.0 {
             self.next_trick = self.idle + random_range(10.0, 18.0);
-            let r = random_range(0.0, 4.0) as i32;
-            let trick = match r {
-                0 => Act::Knead,
-                1 => Act::Sneeze,
-                2 => Act::ChaseTail,
-                _ => Act::Backflip,
-            };
-            self.anim.play(trick, true);
+            let idle_pool: Vec<Act> = self
+                .random_acts
+                .iter()
+                .copied()
+                .filter(|&a| a != Act::Play)
+                .collect();
+            if !idle_pool.is_empty() {
+                let ri = (random_range(0.0, idle_pool.len() as f64) as usize)
+                    .min(idle_pool.len() - 1);
+                self.anim.play(idle_pool[ri], true);
+            }
         } else if self.toy != Plaything::None && self.calm > self.play_from {
             self.anim.toys = self.toy;
             if self.calm < self.play_from + self.play_for {
@@ -375,7 +467,9 @@ impl Follower {
             self.anim.play(Act::Idle, false);
         }
 
-        self.anim.gait = if self.anim.act == Act::Run {
+        self.anim.gait = if self.anim.act == Act::ChaseTail {
+            2.8
+        } else if self.anim.act == Act::Run {
             (unit / 120.0).clamp(2.0, 3.4) as f32
         } else {
             (unit / 55.0).clamp(1.1, 2.6) as f32

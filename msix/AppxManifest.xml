@@ -6,14 +6,14 @@
   IgnorableNamespaces="uap rescap">
 
   <Identity
-    Name="CatCursor.DesktopPet"
-    Publisher="CN=CatCursor"
-    Version="1.0.0.0"
+    Name="eLKhairDev.PetScreen"
+    Publisher="CN=CB621AE3-C0D9-4425-AD36-27CD6C71BE3D"
+    Version="1.0.1.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Cat Cursor</DisplayName>
-    <PublisherDisplayName>Cat Cursor</PublisherDisplayName>
+    <DisplayName>PetScreen</DisplayName>
+    <PublisherDisplayName>eL Khair Dev</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -29,7 +29,7 @@
   <Applications>
     <Application Id="CatCursor" Executable="Cat Cursor.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Cat Cursor"
+        DisplayName="PetScreen"
         Description="Interactive 3D-shaded desktop pet that follows your mouse cursor."
         BackgroundColor="#141417"
         Square150x150Logo="Assets\Square150x150Logo.png"

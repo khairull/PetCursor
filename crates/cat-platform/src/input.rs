@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
@@ -274,7 +275,7 @@ pub fn poll_system_state(prev: SystemState, check_slow: bool) -> SystemState {
 
 /// Returns a safe corner spot (y-UP logical points) on the current monitor's work area
 /// away from the typing cursor, so the pet can play without blocking text.
-pub fn safe_corner_spot(cursor_x: i32, cursor_y: i32, scale: f64) -> (f64, f64) {
+pub fn safe_corner_spot(cursor_x: i32, cursor_y: i32, scale: f64, corner: &str) -> (f64, f64) {
     unsafe {
         let mon = MonitorFromPoint(POINT { x: cursor_x, y: cursor_y }, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {
@@ -287,14 +288,24 @@ pub fn safe_corner_spot(cursor_x: i32, cursor_y: i32, scale: f64) -> (f64, f64) 
             let margin_y = (16.0 * scale) as i32;
             let right_x = w.right - margin_x;
             let left_x = w.left + margin_x;
-            let x = if (cursor_x - right_x).abs() < (260.0 * scale) as i32
-                && cursor_y > w.bottom - (260.0 * scale) as i32
-            {
-                left_x
-            } else {
-                right_x
+            let bottom_y = w.bottom - margin_y;
+            let top_y = w.top + (120.0 * scale) as i32;
+            let (x, y) = match corner {
+                "bottom-right" => (right_x, bottom_y),
+                "bottom-left" => (left_x, bottom_y),
+                "top-right" => (right_x, top_y),
+                "top-left" => (left_x, top_y),
+                _ => {
+                    let x = if (cursor_x - right_x).abs() < (260.0 * scale) as i32
+                        && cursor_y > w.bottom - (260.0 * scale) as i32
+                    {
+                        left_x
+                    } else {
+                        right_x
+                    };
+                    (x, bottom_y)
+                }
             };
-            let y = w.bottom - margin_y;
             return (x as f64 / scale, -(y as f64) / scale);
         }
     }
@@ -322,5 +333,87 @@ pub fn foreground_perch_y(cursor_x: i32, cursor_y: i32, scale: f64) -> Option<f6
         } else {
             None
         }
+    }
+}
+
+/// Samples overall system CPU usage percentage (0.0..=100.0) using Windows `GetSystemTimes`.
+pub struct CpuMonitor {
+    prev_idle: u64,
+    prev_kernel: u64,
+    prev_user: u64,
+    last_sample: std::time::Instant,
+    last_pct: f64,
+    initialized: bool,
+}
+
+impl CpuMonitor {
+    pub fn new() -> Self {
+        let mut m = Self {
+            prev_idle: 0,
+            prev_kernel: 0,
+            prev_user: 0,
+            last_sample: std::time::Instant::now(),
+            last_pct: 0.0,
+            initialized: false,
+        };
+        if let Some((idle, kernel, user)) = Self::read_times() {
+            m.prev_idle = idle;
+            m.prev_kernel = kernel;
+            m.prev_user = user;
+            m.initialized = true;
+        }
+        m
+    }
+
+    fn filetime_to_u64(ft: FILETIME) -> u64 {
+        ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
+    }
+
+    fn read_times() -> Option<(u64, u64, u64)> {
+        let mut idle = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        unsafe {
+            if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_ok() {
+                Some((
+                    Self::filetime_to_u64(idle),
+                    Self::filetime_to_u64(kernel),
+                    Self::filetime_to_u64(user),
+                ))
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Returns the latest system-wide CPU usage percentage, refreshing at most once per second.
+    pub fn usage_percent(&mut self) -> f64 {
+        if self.initialized && self.last_sample.elapsed().as_secs_f64() < 1.0 {
+            return self.last_pct;
+        }
+        if let Some((idle, kernel, user)) = Self::read_times() {
+            if self.initialized {
+                let d_idle = idle.saturating_sub(self.prev_idle);
+                let d_kernel = kernel.saturating_sub(self.prev_kernel);
+                let d_user = user.saturating_sub(self.prev_user);
+                let total = d_kernel.saturating_add(d_user);
+                if total > 0 {
+                    let busy = total.saturating_sub(d_idle);
+                    self.last_pct = ((busy as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
+                }
+            }
+            self.prev_idle = idle;
+            self.prev_kernel = kernel;
+            self.prev_user = user;
+            self.last_sample = std::time::Instant::now();
+            self.initialized = true;
+        }
+        self.last_pct
+    }
+}
+
+impl Default for CpuMonitor {
+    fn default() -> Self {
+        Self::new()
     }
 }

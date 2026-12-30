@@ -1,4 +1,4 @@
-use cat_core::{Accessory, Pattern, Power, Style};
+use cat_core::{Accessory, Act, Pattern, Power, Style};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -17,9 +17,12 @@ pub struct SavedSettings {
     pub language: String,
     pub toy: String,
     pub enabled: bool,
+    pub dark_mode: bool,
     pub pointer_style: PointerStyle,
+    pub pointer_color: Option<String>,
     pub always_in_front: bool,
     pub show_everywhere: bool,
+    pub typing_corner: String,
     pub show_in_screenshots: bool,
     pub naps: bool,
     pub sounds: bool,
@@ -29,7 +32,10 @@ pub struct SavedSettings {
     pub window_perching: bool,
     pub speech_bubbles: bool,
     pub shading: bool,
+    pub cpu_saver: bool,
+    pub cpu_threshold: f64,
     pub size: f64,
+    pub cursor_distance: f64,
     pub opacity: f64,
     pub sound_volume: f64,
     pub power_override: Option<Power>,
@@ -42,6 +48,7 @@ pub struct SavedSettings {
     pub custom_accessory_color: Option<String>,
     pub custom_pattern: Option<Pattern>,
     pub custom_accessory: Option<Accessory>,
+    pub random_actions: Vec<String>,
 }
 
 impl Default for SavedSettings {
@@ -51,9 +58,12 @@ impl Default for SavedSettings {
             language: "".into(),
             toy: "yarn".into(),
             enabled: true,
+            dark_mode: true,
             pointer_style: PointerStyle::Dot,
+            pointer_color: None,
             always_in_front: true,
             show_everywhere: false,
+            typing_corner: "bottom-right".into(),
             show_in_screenshots: true,
             naps: true,
             sounds: true,
@@ -63,7 +73,10 @@ impl Default for SavedSettings {
             window_perching: true,
             speech_bubbles: true,
             shading: true,
+            cpu_saver: true,
+            cpu_threshold: 90.0,
             size: 72.0,
+            cursor_distance: 33.0,
             opacity: 1.0,
             sound_volume: 0.6,
             power_override: None,
@@ -76,6 +89,17 @@ impl Default for SavedSettings {
             custom_accessory_color: None,
             custom_pattern: None,
             custom_accessory: None,
+            random_actions: vec![
+                "play".into(),
+                "knead".into(),
+                "sneeze".into(),
+                "chase_tail".into(),
+                "backflip".into(),
+                "jump".into(),
+                "yawn".into(),
+                "wave".into(),
+                "dance".into(),
+            ],
         }
     }
 }
@@ -111,6 +135,26 @@ impl SavedSettings {
             s.accessory = a;
         }
         s
+    }
+
+    pub fn resolved_random_acts(&self) -> Vec<Act> {
+        self.random_actions
+            .iter()
+            .filter_map(|id| match id.as_str() {
+                "play" => Some(Act::Play),
+                "knead" => Some(Act::Knead),
+                "sneeze" => Some(Act::Sneeze),
+                "chase_tail" => Some(Act::ChaseTail),
+                "backflip" => Some(Act::Backflip),
+                "jump" => Some(Act::Jump),
+                "yawn" => Some(Act::Yawn),
+                "wave" => Some(Act::Wave),
+                "dance" => Some(Act::Dance),
+                "stretch" => Some(Act::Stretch),
+                "startle" => Some(Act::Startle),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn clear_custom_style(&mut self) {

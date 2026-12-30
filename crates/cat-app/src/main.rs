@@ -7,8 +7,8 @@ mod studio;
 use audio::SoundPlayer;
 use cat_core::{Act, Follower, MouseSample, Plaything, Power, Powers, Rig, Style};
 use cat_platform::{
-    AudioMeter, CursorShape, LayeredWindow, RawInputEars, SystemCursor, SystemState, dpi_scale_at,
-    foreground_perch_y, poll_system_state, pump_thread_messages, run_guard_process,
+    AudioMeter, CpuMonitor, CursorShape, LayeredWindow, RawInputEars, SystemCursor, SystemState,
+    dpi_scale_at, foreground_perch_y, poll_system_state, pump_thread_messages, run_guard_process,
 };
 use cat_render::CatRenderer;
 use glam::{DVec2, Vec2, Vec4};
@@ -31,11 +31,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    HICON, ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu,
-    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-    WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    DestroyIcon, DestroyMenu, DestroyWindow, DisableProcessWindowsGhosting, DispatchMessageW,
+    GetCursorPos, GetMessageW, HICON, ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    TrackPopupMenu, TranslateMessage, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 use windows::core::w;
 
@@ -56,6 +56,7 @@ struct TrayState {
 fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        DisableProcessWindowsGhosting();
     }
     let args: Vec<String> = std::env::args().collect();
     if let Some(pos) = args.iter().position(|a| a == "--guard") {
@@ -148,6 +149,9 @@ fn run_overlay(
     let mut music_beat = false;
     let mut perch_y: Option<f64> = None;
     let mut bubble_text: Option<(String, Instant)> = None;
+    let mut prev_act = follower.anim.act;
+    let mut cpu_monitor = CpuMonitor::new();
+    let mut cpu_saver_active = false;
 
     let mut sys = poll_system_state(SystemState::default(), true);
     let mut scale = dpi_scale_at(sys.cursor_pos.0, sys.cursor_pos.1);
@@ -218,6 +222,7 @@ fn run_overlay(
                 powers.clear();
                 was_enabled = false;
             }
+            cpu_saver_active = false;
             std::thread::sleep(Duration::from_millis(60));
             continue;
         }
@@ -227,14 +232,52 @@ fn run_overlay(
         }
 
         sys = poll_system_state(sys, check_slow);
+
+        // High-CPU saver: when system CPU exceeds threshold, hide pet and show only cursor
+        let high_cpu = cfg.cpu_saver && cpu_monitor.usage_percent() > cfg.cpu_threshold;
+        if high_cpu {
+            if !cpu_saver_active {
+                win.show(false);
+                powers.clear();
+                bubble_text = None;
+                cpu_saver_active = true;
+            }
+            let shape = if sys.fullscreen_away {
+                CursorShape::Arrow
+            } else {
+                match cfg.pointer_style {
+                    PointerStyle::PawPrint => CursorShape::PawPrint,
+                    PointerStyle::Dot => CursorShape::Dot,
+                    PointerStyle::Arrow => CursorShape::Arrow,
+                }
+            };
+            let ptr_color = if sys.fullscreen_away {
+                None
+            } else {
+                cfg.pointer_color.as_deref().and_then(parse_hex_rgb)
+            };
+            let want_ptr = format!("{shape:?}{scale:.2}{ptr_color:?}");
+            if want_ptr != pointer_mode {
+                cursor.apply(shape, scale, ptr_color);
+                pointer_mode = want_ptr;
+            }
+            let _ = ears.take();
+            std::thread::sleep(Duration::from_millis(180));
+            continue;
+        }
+        if cpu_saver_active {
+            win.show(true);
+            cpu_saver_active = false;
+        }
         if check_slow {
             let s2 = dpi_scale_at(sys.cursor_pos.0, sys.cursor_pos.1);
             if (s2 - scale).abs() > 0.001 {
                 follower.jump(follower.pos * (scale / s2));
                 scale = s2;
             }
-            if !sys.fullscreen_away && cfg.always_in_front {
+            if !sys.fullscreen_away && cfg.always_in_front && raise_acc > 10.0 {
                 win.raise();
+                raise_acc = 0.0;
             }
             if cfg.music_vibe {
                 let peak = audio_meter.peak();
@@ -255,7 +298,8 @@ fn run_overlay(
         }
 
         let (left_c, right_c, other_c, events, scroll) = ears.take();
-        let cursor_still = (sys.cursor_pos.0 as f64 / scale - follower.pos.x).abs() < 80.0;
+        let cursor_still = away_spot.is_some()
+            || (sys.cursor_pos.0 as f64 / scale - follower.pos.x).abs() < 80.0;
         let typed = sys.last_input_tick != prev_input_tick && events == 0 && cursor_still && follower.idle > 0.25;
         prev_input_tick = sys.last_input_tick;
 
@@ -265,7 +309,12 @@ fn run_overlay(
         } else if typed {
             away_last_typed = Instant::now();
             if away_spot.is_none() {
-                let (cx, cy) = cat_platform::safe_corner_spot(sys.cursor_pos.0, sys.cursor_pos.1, scale);
+                let (cx, cy) = cat_platform::safe_corner_spot(
+                    sys.cursor_pos.0,
+                    sys.cursor_pos.1,
+                    scale,
+                    &cfg.typing_corner,
+                );
                 away_spot = Some(DVec2::new(cx, cy));
                 away_cursor_anchor = Some(sys.cursor_pos);
             }
@@ -306,10 +355,15 @@ fn run_overlay(
 
         let k = cfg.size / 100.0;
         follower.size = k;
+        follower.cursor_distance = cfg.cursor_distance;
         follower.allow_sleep = cfg.naps;
         follower.toy = Plaything::from_str_lossy(&cfg.toy);
+        follower.random_acts = cfg.resolved_random_acts();
         let prev_pos = follower.pos;
         follower.step(dt, sample);
+        let cur_act = follower.anim.act;
+        let entered_knead = cur_act == Act::Knead && prev_act != Act::Knead;
+        prev_act = cur_act;
 
         if cfg.sounds {
             if let Some(cue) = follower.cue {
@@ -317,6 +371,8 @@ fn run_overlay(
                 if cfg.speech_bubbles && cue == Act::Meow {
                     bubble_text = Some((style.word.clone(), Instant::now()));
                 }
+            } else if entered_knead {
+                sound_player.play(Act::Purr, style.animal, cfg.sound_volume as f32);
             }
             if cfg.ambient_sounds
                 && !sys.fullscreen_away
@@ -354,13 +410,15 @@ fn run_overlay(
                 PointerStyle::Arrow => CursorShape::Arrow,
             }
         };
-        let want_ptr = format!("{shape:?}{scale:.2}");
-        if want_ptr != pointer_mode || raise_acc > 2.0 {
-            cursor.apply(shape, scale);
+        let ptr_color = if sys.fullscreen_away || away_spot.is_some() {
+            None
+        } else {
+            cfg.pointer_color.as_deref().and_then(parse_hex_rgb)
+        };
+        let want_ptr = format!("{shape:?}{scale:.2}{ptr_color:?}");
+        if want_ptr != pointer_mode {
+            cursor.apply(shape, scale, ptr_color);
             pointer_mode = want_ptr;
-        }
-        if raise_acc > 2.0 {
-            raise_acc = 0.0;
         }
 
         let target_fade = if sys.fullscreen_away {
@@ -382,7 +440,7 @@ fn run_overlay(
         let frame = Rig::build_with_toy(
             follower.anim.pose,
             &style,
-            follower.anim.heading,
+            follower.anim.heading + follower.anim.spin(),
             follower.anim.eyes(),
             -1.0,
             follower.anim.time,
@@ -446,6 +504,7 @@ fn run_overlay(
                 oy,
                 surface.pixels_mut(),
             );
+            pump_thread_messages();
             if let Some((ref txt, _)) = bubble_text {
                 if cfg.speech_bubbles {
                     let head_px = ((frame.ear_top.x - ox) * z as f32).round() as i32;
@@ -458,18 +517,35 @@ fn run_overlay(
             win.present(left, bottom - h as i32, 0.0);
         }
 
-        let quiet = follower.idle > 1.5 && follower.pos.distance(prev_pos) < 0.05 && sparks.is_empty();
-        if fade < 0.01 || (follower.idle > 45.0 && sparks.is_empty()) {
-            std::thread::sleep(Duration::from_millis(55));
-        } else if quiet {
-            std::thread::sleep(Duration::from_millis(28));
+        let quiet = follower.idle > 1.0 && follower.pos.distance(prev_pos) < 0.05 && sparks.is_empty();
+        let budget = if fade <= 0.01 {
+            Duration::from_millis(100)
+        } else if follower.anim.act == Act::Sleep && follower.anim.t > 1.0 && sparks.is_empty() {
+            Duration::from_millis(120)
+        } else if quiet && follower.anim.act.duration().is_none() {
+            Duration::from_millis(45)
         } else {
-            std::thread::sleep(Duration::from_millis(15));
+            Duration::from_millis(22)
+        };
+        let elapsed = now.elapsed();
+        if elapsed < budget {
+            std::thread::sleep(budget - elapsed);
         }
     }
 
     cursor.restore();
     Ok(())
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+    Some([r, g, b])
 }
 
 fn create_tray_icon(_style: &Style) -> HICON {

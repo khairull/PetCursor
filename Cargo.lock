@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "cat-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cat-core",
  "cat-platform",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "cat-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "glam",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "cat-installer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "windows 0.58.0",
@@ -342,14 +342,14 @@ dependencies = [
 
 [[package]]
 name = "cat-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows 0.58.0",
 ]
 
 [[package]]
 name = "cat-render"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "cat-core",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-paws-jni"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "android_logger",
  "cat-core",

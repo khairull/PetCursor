@@ -125,12 +125,13 @@ impl Style {
                 id: "marmalade".into(),
                 name: "Marmalade".into(),
                 pattern: Pattern::Tabby,
-                fur: "F08C2E".into(),
-                fur2: "B9531A".into(),
-                eye: "FFFFFF".into(),
+                fur: "F29234".into(),
+                fur2: "C25A1E".into(),
+                eye: "F5C85B".into(),
                 pupil: "1A1210".into(),
-                pupil_size: 0.84,
-                inner: "F6B07A".into(),
+                pupil_size: 0.78,
+                inner: "FAD0A8".into(),
+                nose: true,
                 ..Default::default()
             },
             Style {

@@ -6,15 +6,18 @@ use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
     DeleteObject, DrawTextW, GdiFlush, HBITMAP, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST,
     MonitorFromPoint, PS_SOLID, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST,
-    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    DisableProcessWindowsGhosting, GWL_EXSTYLE, GetWindowLongW, HWND_TOPMOST, RegisterClassW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSENDCHANGING,
+    SWP_NOSIZE, SetWindowDisplayAffinity, SetWindowLongW, SetWindowPos, ShowWindow, ULW_ALPHA,
+    UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ERASEBKGND, WM_PAINT, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 use windows::core::w;
 
@@ -62,6 +65,7 @@ impl DibSurface {
             let mut bits: *mut c_void = std::ptr::null_mut();
             let dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, None, 0)
                 .map_err(|e| format!("CreateDIBSection failed: {e}"))?;
+            std::ptr::write_bytes(bits, 0, (width * height * 4) as usize);
             let old = SelectObject(dc, dib);
             Ok(Self {
                 width,
@@ -175,6 +179,7 @@ pub struct LayeredWindow {
 impl LayeredWindow {
     pub fn new(clickable: bool) -> Result<Self, String> {
         unsafe {
+            DisableProcessWindowsGhosting();
             let hinst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
             let class_name = w!("CatCursorRsLayer");
             let wc = WNDCLASSW {
@@ -241,7 +246,8 @@ impl LayeredWindow {
                 SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
-            let _ = UpdateLayeredWindow(
+            let _ = GdiFlush();
+            if let Err(err) = UpdateLayeredWindow(
                 self.hwnd,
                 None,
                 Some(&pt_dst),
@@ -251,7 +257,29 @@ impl LayeredWindow {
                 None,
                 Some(&blend),
                 ULW_ALPHA,
-            );
+            ) {
+                let path = std::env::temp_dir().join("catcursor-error.txt");
+                let _ = std::fs::write(path, format!("UpdateLayeredWindow failed: {err:?}\n"));
+                let ex = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32;
+                if (ex & WS_EX_LAYERED.0) == 0 {
+                    let _ = SetWindowLongW(
+                        self.hwnd,
+                        GWL_EXSTYLE,
+                        (ex | WS_EX_LAYERED.0) as i32,
+                    );
+                }
+                let _ = UpdateLayeredWindow(
+                    self.hwnd,
+                    None,
+                    Some(&pt_dst),
+                    Some(&size),
+                    s.dc,
+                    Some(&pt_src),
+                    None,
+                    Some(&blend),
+                    ULW_ALPHA,
+                );
+            }
         }
     }
 
@@ -270,7 +298,7 @@ impl LayeredWindow {
                 0,
                 0,
                 0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW | SWP_NOSENDCHANGING,
             );
         }
     }
@@ -301,5 +329,14 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    unsafe {
+        match msg {
+            WM_ERASEBKGND => LRESULT(1),
+            WM_PAINT => {
+                let _ = ValidateRect(hwnd, None);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
 }

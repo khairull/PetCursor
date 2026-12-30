@@ -67,8 +67,8 @@ impl SoundPlayer {
 
     pub fn play_ambient(&mut self, animal: Animal, volume: f32) {
         let name = match animal {
-            Animal::Cat => "cute-cat",
-            Animal::Dog => "cute-dog",
+            Animal::Cat => "voice-cat",
+            Animal::Dog => "voice-dog",
             Animal::Fox => "voice-fox",
             Animal::Bunny => "voice-bunny",
             Animal::Bear => "voice-bear",
@@ -84,11 +84,18 @@ fn sound_name(act: Act, animal: Animal) -> Option<&'static str> {
         Act::LeftPaw | Act::BothPaws => Some("tap"),
         Act::RightPaw => Some("tap2"),
         Act::Roll => Some("roll"),
-        Act::Purr => Some("purr"),
+        Act::Purr => Some(match animal {
+            Animal::Cat => "purr-cat",
+            Animal::Dog => "purr-dog",
+            Animal::Fox => "purr-fox",
+            Animal::Bunny => "purr-bunny",
+            Animal::Bear => "purr-bear",
+            Animal::Picture => "purr-picture",
+        }),
         Act::Fall => Some("fall"),
         Act::Meow => Some(match animal {
-            Animal::Cat => "cute-cat",
-            Animal::Dog => "cute-dog",
+            Animal::Cat => "voice-cat",
+            Animal::Dog => "voice-dog",
             Animal::Fox => "voice-fox",
             Animal::Bunny => "voice-bunny",
             Animal::Bear => "voice-bear",
@@ -103,15 +110,50 @@ fn sound_bytes(name: &str) -> &'static [u8] {
         "tap" => include_bytes!("../../../assets/Sounds/tap.wav"),
         "tap2" => include_bytes!("../../../assets/Sounds/tap2.wav"),
         "roll" => include_bytes!("../../../assets/Sounds/roll.wav"),
-        "purr" => include_bytes!("../../../assets/Sounds/purr.wav"),
+        "purr" | "purr-cat" => include_bytes!("../../../assets/Sounds/purr-cat.wav"),
+        "purr-dog" => include_bytes!("../../../assets/Sounds/purr-dog.wav"),
+        "purr-fox" => include_bytes!("../../../assets/Sounds/purr-fox.wav"),
+        "purr-bunny" => include_bytes!("../../../assets/Sounds/purr-bunny.wav"),
+        "purr-bear" => include_bytes!("../../../assets/Sounds/purr-bear.wav"),
+        "purr-picture" => include_bytes!("../../../assets/Sounds/purr-picture.wav"),
         "fall" => include_bytes!("../../../assets/Sounds/fall.wav"),
         "voice-cat" => include_bytes!("../../../assets/Sounds/voice-cat.wav"),
         "voice-fox" => include_bytes!("../../../assets/Sounds/voice-fox.wav"),
         "voice-bunny" => include_bytes!("../../../assets/Sounds/voice-bunny.wav"),
         "voice-bear" => include_bytes!("../../../assets/Sounds/voice-bear.wav"),
         "voice-dog" => include_bytes!("../../../assets/Sounds/voice-dog.wav"),
-        "cute-cat" => include_bytes!("../../../assets/Sounds/cute-cat.wav"),
-        "cute-dog" => include_bytes!("../../../assets/Sounds/cute-dog.wav"),
         _ => include_bytes!("../../../assets/Sounds/voice-picture.wav"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_embedded_wavs_decode_cleanly() {
+        for name in [
+            "tap",
+            "tap2",
+            "roll",
+            "purr",
+            "purr-cat",
+            "purr-dog",
+            "purr-fox",
+            "purr-bunny",
+            "purr-bear",
+            "purr-picture",
+            "fall",
+            "voice-cat",
+            "voice-fox",
+            "voice-bunny",
+            "voice-bear",
+            "voice-dog",
+            "voice-picture",
+        ] {
+            let bytes = sound_bytes(name);
+            let dec = Decoder::new_wav(Cursor::new(bytes));
+            assert!(dec.is_ok(), "failed to decode {name}");
+        }
     }
 }

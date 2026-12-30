@@ -28,6 +28,9 @@ pub enum Act {
     ChaseTail,
     Backflip,
     Jump,
+    Yawn,
+    Wave,
+    Startle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,10 +52,13 @@ impl Act {
             Self::Wake => Some(0.9),
             Self::Meow => Some(1.1),
             Self::Sneeze => Some(1.15),
-            Self::Backflip => Some(0.95),
+            Self::Backflip => Some(1.25),
             Self::Knead => Some(2.4),
             Self::ChaseTail => Some(2.2),
             Self::Jump => Some(0.55),
+            Self::Yawn => Some(1.6),
+            Self::Wave => Some(1.4),
+            Self::Startle => Some(0.75),
             _ => None,
         }
     }
@@ -334,10 +340,10 @@ impl Animator {
         }
 
         let rate = match self.act {
-            Act::LeftPaw | Act::RightPaw | Act::BothPaws | Act::Backflip | Act::Jump => 46.0,
+            Act::LeftPaw | Act::RightPaw | Act::BothPaws | Act::Backflip | Act::Jump | Act::Startle => 46.0,
             Act::Walk | Act::Run | Act::Drag | Act::Roll | Act::ChaseTail => 34.0,
             Act::Sleep | Act::Sit | Act::Loading => 11.0,
-            Act::Play | Act::Dance | Act::Knead | Act::Sneeze => 24.0,
+            Act::Play | Act::Dance | Act::Knead | Act::Sneeze | Act::Yawn | Act::Wave => 24.0,
             _ => 19.0,
         };
 
@@ -409,7 +415,7 @@ impl Animator {
         match self.act {
             Act::Purr => smooth(self.t / 2.0) * 2.0 * PI_F32,
             Act::Fall => smooth(self.t / 0.8) * 4.0 * PI_F32,
-            Act::ChaseTail => smooth(self.t / 2.2) * 4.0 * PI_F32,
+            Act::ChaseTail => smooth(self.t / 2.2) * 6.0 * PI_F32,
             _ => 0.0,
         }
     }
@@ -574,18 +580,67 @@ impl Animator {
             }
             Act::ChaseTail => {
                 self.run(&mut p);
-                p.head_yaw = 0.75;
-                p.head_roll = 0.2;
-                p.tail_side = 1.15;
-                p.tail_side_curl = 0.45;
+                p.head_yaw = 1.35;
+                p.head_roll = 0.22;
+                p.head_pitch = 0.32;
+                p.head.y = 13.0;
+                p.chest.y = 6.5;
+                p.hip.y = -4.5;
+                p.tail_up = 0.45;
+                p.tail_side = 1.55;
+                p.tail_side_curl = 0.65;
+                p.mouth = 0.45;
             }
             Act::Backflip => {
-                let u = (self.t / 0.95).clamp(0.0, 1.0);
-                p.lift = 44.0 * (u * PI_F32).sin();
-                p.roll_y = -u * 2.0 * PI_F32;
-                p.tuck = 0.9;
-                p.ear_back = 0.6;
-                p.squash = if u < 0.15 || u > 0.85 { -0.12 } else { 0.08 };
+                let u = (self.t / 1.25).clamp(0.0, 1.0);
+                if u < 0.28 {
+                    // Ancang-ancang: merunduk rendah & menarik badan ke belakang sebelum melompat
+                    let u1 = smooth(u / 0.28);
+                    p.lift = 0.0;
+                    p.roll_y = 0.0;
+                    p.squash = -0.22 * u1;
+                    p.hip += Vec3::new(-4.0 * u1, 0.0, -11.0 * u1);
+                    p.chest += Vec3::new(-5.0 * u1, 0.0, -9.0 * u1);
+                    p.head += Vec3::new(-6.0 * u1, 0.0, -10.0 * u1);
+                    p.fl = Vec3::new(6.0, 7.0, 5.0);
+                    p.fr = Vec3::new(6.0, -7.0, 5.0);
+                    p.head_pitch = -0.35 * u1;
+                    p.ear_back = 0.65 * u1;
+                    p.tail_up = 0.98 - 0.78 * u1;
+                } else if u < 0.36 {
+                    // Tolakan kuat ke atas
+                    let p_up = (u - 0.28) / 0.08;
+                    p.lift = 18.0 * p_up;
+                    p.roll_y = -0.15 * p_up;
+                    p.squash = 0.14 * p_up;
+                    p.head_pitch = -0.42;
+                    p.ear_back = 0.7;
+                    p.tail_up = 0.3;
+                } else if u <= 0.84 {
+                    // Salto penuh di udara
+                    let u2 = (u - 0.36) / 0.48;
+                    let arc = (u2 * PI_F32).sin();
+                    p.lift = 18.0 + 42.0 * arc;
+                    p.roll_y = -0.15 - smooth(u2) * (2.0 * PI_F32 - 0.15);
+                    p.tuck = 1.0;
+                    p.fl = Vec3::new(8.0, 6.0, 14.0);
+                    p.fr = Vec3::new(8.0, -6.0, 14.0);
+                    p.hl = Vec3::new(-10.0, 7.0, 14.0);
+                    p.hr = Vec3::new(-10.0, -7.0, 14.0);
+                    p.ear_back = 0.7;
+                    p.tail_up = 0.3;
+                    p.squash = 0.08 * arc;
+                } else {
+                    // Mendarat empuk
+                    let u3 = (u - 0.84) / 0.16;
+                    let land = (u3 * PI_F32).sin();
+                    p.lift = 0.0;
+                    p.roll_y = -2.0 * PI_F32;
+                    p.squash = -0.18 * land;
+                    p.hip.z -= 5.0 * land;
+                    p.chest.z -= 4.0 * land;
+                    p.ear_back = 0.2 * (1.0 - u3);
+                }
             }
             Act::Jump => {
                 let u = (self.t / 0.55).clamp(0.0, 1.0);
@@ -603,6 +658,50 @@ impl Animator {
                 p.tail_up = 0.55;
                 p.tail_wave = 0.2;
                 p.squash = if u < 0.15 || u > 0.85 { -0.10 } else { 0.06 };
+            }
+            Act::Yawn => {
+                self.sit(&mut p);
+                let u = (self.t / 1.6).clamp(0.0, 1.0);
+                let open = (u * PI_F32).sin();
+                p.mouth = open * 1.45;
+                p.eye_open = 1.0 - open * 0.85;
+                p.head_pitch = -0.32 * open;
+                p.ear_back = 0.4 * open;
+            }
+            Act::Wave => {
+                self.sit(&mut p);
+                let wave = (self.t * 11.0).sin();
+                p.fl = Vec3::new(20.0, 10.0 + wave * 7.5, 44.0);
+                p.head_roll = 0.14;
+                p.eye_open = 0.45;
+                p.mouth = 0.35;
+                p.tail_side = wave * 0.35;
+            }
+            Act::Startle => {
+                let u = (self.t / 0.75).clamp(0.0, 1.0);
+                let hop = (u * PI_F32).sin();
+                p.lift = 40.0 * hop;
+                p.hip = Vec3::new(-14.0, 0.0, 34.0 + hop * 8.0);
+                p.chest = Vec3::new(8.0, 0.0, 38.0 + hop * 10.0);
+                p.head = Vec3::new(18.0, 0.0, 56.0 + hop * 6.0);
+                p.head_pitch = 0.25;
+                p.head_roll = (u * 4.0 * PI_F32).sin() * 0.14;
+                p.fl = Vec3::new(16.0, 9.5, 4.0);
+                p.fr = Vec3::new(16.0, -9.5, 4.0);
+                p.hl = Vec3::new(-18.0, 10.0, 4.0);
+                p.hr = Vec3::new(-18.0, -10.0, 4.0);
+                p.tail_up = 1.48;
+                p.tail_curl = 0.02;
+                p.mouth = 0.75 * hop;
+                p.ear_back = -0.25;
+                p.eye_open = 1.0;
+                p.squash = if u < 0.12 {
+                    -0.15
+                } else if u < 0.55 {
+                    0.10
+                } else {
+                    -0.10 * (1.0 - u)
+                };
             }
         }
 

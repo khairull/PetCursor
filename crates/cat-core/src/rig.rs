@@ -639,30 +639,49 @@ impl Rig {
             }
             Accessory::Cape => {
                 let back = (self.pose.hip - self.pose.chest).normalize_or_zero();
-                let n = self.pose.chest.lerp(self.pose.head, 0.3);
-                let wind = (self.pose.lift * 0.08 + self.pose.squash.abs() * 3.0).clamp(0.1, 1.0);
-                for y in [0.0_f32, -1.0, 1.0] {
-                    let flap = (time * (4.0 + 13.0 * wind) + y * 1.3).sin() * (0.6 + 4.4 * wind);
-                    let a = n + Vec3::new(-3.0, y * 7.0, 3.0);
-                    let b = self.pose.chest.lerp(self.pose.hip, 0.55)
-                        + dorsal * (hr + 1.5 + 5.0 * wind)
-                        + Vec3::new(0.0, y * 9.0, flap * 0.4);
+                let n = self.pose.chest.lerp(self.pose.head, 0.32);
+                let stride = ((self.pose.fl.x - 13.0).abs() * 0.025).clamp(0.0, 0.55);
+                let wind = (self.pose.lift * 0.055 + self.pose.squash.abs() * 2.4 + stride).clamp(0.12, 1.0);
+                let sitting = if self.pose.hip.z < 21.0 { 1.0 } else { 0.0 };
+                let sway = self.pose.head_yaw * 3.5;
+
+                // 5 overlapping cloth strips + continuous horizontal hem (19 prims total)
+                let mut prev_d: Option<Vec3> = None;
+                for i in 0..5 {
+                    let y = -1.0 + (i as f32 / 2.0);
+                    let edge = y.abs();
+                    let hem_len = 1.0 + (1.0 - edge) * 0.16;
+                    let freq = 4.5 + 11.0 * wind;
+                    let amp = 0.8 + 4.4 * wind;
+                    let w1 = (time * freq - 0.6 + y * 0.35).sin() * amp * 0.35;
+                    let w2 = (time * freq - 1.5 + y * 0.35).sin() * amp * 0.75;
+                    let w3 = (time * freq - 2.4 + y * 0.35).sin() * amp * 1.1;
+
+                    let a = n + Vec3::new(-2.5, y * 6.5, 2.8);
+                    let b = self.pose.chest.lerp(self.pose.hip, 0.52)
+                        + dorsal * (hr * 0.82 + 2.0 + 4.5 * wind)
+                        + back * (2.0 + 3.0 * wind)
+                        + Vec3::new(0.0, y * 9.5 + sway * 0.3, w1);
                     let mut c = self.pose.hip
-                        + dorsal * (hr + 0.5 + 9.0 * wind)
-                        + back * (6.0 + 10.0 * wind)
-                        + Vec3::new(0.0, y * 12.0, flap);
+                        + dorsal * (hr * 0.85 + 2.0 + 8.0 * wind - sitting * 2.5)
+                        + back * (7.0 + 11.0 * wind) * hem_len
+                        + Vec3::new(0.0, y * 11.0 + sway * 0.7, w2);
                     let mut d = c
-                        + Vec3::new(-5.0, y * 2.0, -14.0).lerp(
-                            Vec3::new(-19.0, y * 3.0, 3.0 - flap * 1.7),
-                            wind,
-                        );
+                        + back * (8.0 + 13.0 * wind) * hem_len
+                        + Vec3::new(0.0, y * 2.0 + sway * 0.5, (-4.5 + 10.0 * wind) + w3);
                     if !self.rolling {
-                        c.z = c.z.max(7.0);
-                        d.z = d.z.max(5.0);
+                        let min_back_z = (self.pose.hip.z + hr * 0.25).max(8.0);
+                        c.z = c.z.max(min_back_z);
+                        d.z = d.z.max((self.pose.hip.z - 3.0).max(6.0));
                     }
-                    self.add(a, 5.0, b, 5.5, Part::Acc, 3.0, None, 0.0, 1.0, 0.0);
-                    self.add(b, 5.5, c, 6.0, Part::Acc, 3.0, None, 0.0, 1.0, 0.0);
-                    self.add(c, 6.0, d, 5.0, Part::Acc, 3.0, None, 0.0, 1.0, 0.0);
+                    let r_scale = 1.0 - edge * 0.12;
+                    self.add(a, 4.2 * r_scale, b, 4.7 * r_scale, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
+                    self.add(b, 4.7 * r_scale, c, 5.0 * r_scale, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
+                    self.add(c, 5.0 * r_scale, d, 4.0 * r_scale, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
+                    if let Some(pd) = prev_d {
+                        self.add(pd, 4.0, d, 4.0, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
+                    }
+                    prev_d = Some(d);
                 }
                 let f = (self.pose.head - self.pose.chest).normalize_or_zero();
                 let fw = (Vec3::new(f.z, 0.0, -f.x) + Vec3::new(0.001, 0.0, 0.0)).normalize();
@@ -707,20 +726,20 @@ impl Rig {
             Accessory::Glasses => {
                 // Cute round glasses frames around the eyes
                 for side in [1.0_f32, -1.0] {
-                    let center = self.h(15.5, side * 7.8, 0.5);
-                    let mut prev = center + self.u * 4.5 * self.hs;
-                    for i in 1..=10 {
-                        let a = i as f32 / 10.0 * 2.0 * PI_F32;
-                        let q = center + (self.u * a.cos() + self.l * a.sin()) * 4.5 * self.hs;
-                        self.add(prev, 1.1 * self.hs, q, 1.1 * self.hs, Part::Acc, 0.0, None, 0.0, 1.0, 0.0);
+                    let center = self.h(18.6, side * 7.8, 0.5);
+                    let mut prev = center + self.u * 4.7 * self.hs;
+                    for i in 1..=12 {
+                        let a = i as f32 / 12.0 * 2.0 * PI_F32;
+                        let q = center + (self.u * a.cos() + self.l * a.sin()) * 4.7 * self.hs;
+                        self.add(prev, 1.25 * self.hs, q, 1.25 * self.hs, Part::Acc, 0.0, None, 0.0, 1.0, 0.0);
                         prev = q;
                     }
                     // Temple arm going back toward the ear
                     self.add(
-                        center + self.l * side * 4.4 * self.hs,
-                        1.0 * self.hs,
-                        self.h(1.0, side * 14.5, 2.0),
-                        1.0 * self.hs,
+                        center + self.l * side * 4.6 * self.hs,
+                        1.05 * self.hs,
+                        self.h(2.5, side * 16.5, 2.0),
+                        1.05 * self.hs,
                         Part::Acc,
                         0.0,
                         None,
@@ -731,10 +750,10 @@ impl Rig {
                 }
                 // Nose bridge
                 self.add(
-                    self.h(15.8, 3.2, 0.8),
-                    1.1 * self.hs,
-                    self.h(15.8, -3.2, 0.8),
-                    1.1 * self.hs,
+                    self.h(18.8, 3.2, 0.8),
+                    1.2 * self.hs,
+                    self.h(18.8, -3.2, 0.8),
+                    1.2 * self.hs,
                     Part::Acc,
                     0.0,
                     None,
@@ -826,7 +845,7 @@ impl Rig {
                         self.add(p - fwd * 5.0, 2.2 * k, p - fwd * 10.5 + up * 3.5, 3.2 * k, Part::ToyB, 1.0, None, 0.0, 1.0, 0.0);
                         self.add(p - fwd * 5.0, 2.2 * k, p - fwd * 10.5 - up * 3.0, 3.0 * k, Part::ToyB, 1.0, None, 0.0, 1.0, 0.0);
                     }
-                    _ => {
+                _ => {
                         // Yarn ball + trailing thread
                         self.add(p, 8.8 * k, p + Vec3::new(0.2, 0.2, 0.2), 8.8 * k, Part::ToyA, 0.0, None, 0.0, 1.0, 0.0);
                         self.add(p + Vec3::new(-4.0, 3.0, -4.0), 1.6 * k, p + Vec3::new(-14.0, 6.0, -7.0), 1.4 * k, Part::ToyB, 0.0, None, 0.0, 1.0, 0.0);

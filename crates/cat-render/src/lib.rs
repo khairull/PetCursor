@@ -2,8 +2,18 @@ use bytemuck::bytes_of;
 use cat_core::{Prim, RigFrame, Spark, Uniforms};
 use glam::Vec4;
 use std::borrow::Cow;
+use std::sync::Mutex;
 
 const MAX_SPARKS: usize = 512;
+
+struct OffscreenTarget {
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    staging: wgpu::Buffer,
+}
 
 pub struct CatRenderer {
     device: wgpu::Device,
@@ -17,6 +27,7 @@ pub struct CatRenderer {
     spark_view_buf: wgpu::Buffer,
     spark_bind_group: wgpu::BindGroup,
     format: wgpu::TextureFormat,
+    offscreen: Mutex<Option<OffscreenTarget>>,
 }
 
 impl CatRenderer {
@@ -248,6 +259,7 @@ impl CatRenderer {
             spark_view_buf,
             spark_bind_group,
             format,
+            offscreen: Mutex::new(None),
         }
     }
 
@@ -349,21 +361,45 @@ impl CatRenderer {
         oy: f32,
         out: &mut [u8],
     ) {
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cat_offscreen"),
-            size: wgpu::Extent3d {
+        let mut cache_guard = self.offscreen.lock().unwrap();
+        let needs_alloc = cache_guard
+            .as_ref()
+            .is_none_or(|c| c.width != width || c.height != height);
+        if needs_alloc {
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("cat_offscreen"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let bytes_per_row = (width * 4).div_ceil(align) * align;
+            let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cat_staging"),
+                size: (bytes_per_row * height) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            *cache_guard = Some(OffscreenTarget {
                 width,
                 height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                bytes_per_row,
+                tex,
+                view,
+                staging,
+            });
+        }
+        let target = cache_guard.as_ref().unwrap();
+        let view = &target.view;
 
         let mut u = frame.u;
         let n = frame.prims.len().min(100);
@@ -432,25 +468,16 @@ impl CatRenderer {
             rpass.draw(0..3, 0..1);
         }
 
-        let bytes_per_row_unpadded = width * 4;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let bytes_per_row = bytes_per_row_unpadded.div_ceil(align) * align;
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cat_staging"),
-            size: (bytes_per_row * height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-
+        let bytes_per_row = target.bytes_per_row;
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &tex,
+                texture: &target.tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
+                buffer: &target.staging,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bytes_per_row),
@@ -465,7 +492,7 @@ impl CatRenderer {
         );
         self.queue.submit(Some(encoder.finish()));
 
-        let slice = staging.slice(..);
+        let slice = target.staging.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
@@ -475,13 +502,17 @@ impl CatRenderer {
 
         let data = slice.get_mapped_range();
         let row_bytes = (width * 4) as usize;
-        for row in 0..height as usize {
-            let start = row * bytes_per_row as usize;
-            let dst_start = row * row_bytes;
-            out[dst_start..dst_start + row_bytes].copy_from_slice(&data[start..start + row_bytes]);
+        if bytes_per_row as usize == row_bytes {
+            out[..row_bytes * height as usize].copy_from_slice(&data[..row_bytes * height as usize]);
+        } else {
+            for row in 0..height as usize {
+                let start = row * bytes_per_row as usize;
+                let dst_start = row * row_bytes;
+                out[dst_start..dst_start + row_bytes].copy_from_slice(&data[start..start + row_bytes]);
+            }
         }
         drop(data);
-        staging.unmap();
+        target.staging.unmap();
     }
 
     pub fn render_pixels_into(
@@ -494,78 +525,7 @@ impl CatRenderer {
         oy: f32,
         out: &mut [u8],
     ) {
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cat_offscreen"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.render_to_view(frame, &view, width, height, scale, ox, oy);
-
-        let bytes_per_row_unpadded = width * 4;
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let bytes_per_row = bytes_per_row_unpadded.div_ceil(align) * align;
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cat_staging"),
-            size: (bytes_per_row * height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("cat_copy"),
-            });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(height),
-                },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit(Some(encoder.finish()));
-
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        self.device.poll(wgpu::Maintain::Wait);
-        rx.recv().unwrap().unwrap();
-
-        let data = slice.get_mapped_range();
-        let row_bytes = (width * 4) as usize;
-        for row in 0..height as usize {
-            let start = row * bytes_per_row as usize;
-            let dst_start = row * row_bytes;
-            out[dst_start..dst_start + row_bytes].copy_from_slice(&data[start..start + row_bytes]);
-        }
-        drop(data);
-        staging.unmap();
+        self.render_pixels_with_sparks(frame, &[], Vec4::ZERO, width, height, scale, ox, oy, out);
     }
 }
 
@@ -585,7 +545,7 @@ mod tests {
             .join("test_renders");
         std::fs::create_dir_all(&out_dir).unwrap();
 
-        for style in Style::builtins().into_iter().filter(|s| s.id == "midnight" || s.id == "marmalade" || s.id == "santri") {
+        for style in Style::builtins().into_iter().filter(|s| s.id == "midnight" || s.id == "marmalade" || s.id == "santri" || s.id == "voltpaw") {
             let frame = Rig::build(
                 anim.pose,
                 &style,

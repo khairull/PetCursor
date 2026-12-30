@@ -11,15 +11,18 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Strok
 use std::collections::HashMap;
 use std::time::Instant;
 
-const BG_WARM: Color32 = Color32::from_rgb(15, 20, 30);        // Deep midnight blue
-const CARD_WHITE: Color32 = Color32::from_rgb(23, 31, 46);    // Dark slate blue card
-const CARD_INNER: Color32 = Color32::from_rgb(31, 42, 61);    // Elevated blue-slate inner card
-const GOLD: Color32 = Color32::from_rgb(249, 115, 22);        // Vibrant warm orange (primary accent)
-const ACCENT_GREEN: Color32 = Color32::from_rgb(16, 185, 129); // Emerald green (toggles & active states)
-const ACCENT_BLUE: Color32 = Color32::from_rgb(56, 189, 248);  // Sky blue (sliders, borders, highlights)
-const TEXT_DARK: Color32 = Color32::from_rgb(241, 245, 249);  // Crisp cool white
-const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184); // Soft slate gray
-const BORDER_SUBTLE: Color32 = Color32::from_rgb(48, 66, 94); // Steel blue border
+use std::sync::atomic::{AtomicBool, Ordering};
+static DARK_MODE: AtomicBool = AtomicBool::new(true);
+#[inline] fn is_dark() -> bool { DARK_MODE.load(Ordering::Relaxed) }
+#[inline] fn bg_warm() -> Color32 { if is_dark() { Color32::from_rgb(15, 20, 30) } else { Color32::from_rgb(241, 245, 249) } }
+#[inline] fn card_white() -> Color32 { if is_dark() { Color32::from_rgb(23, 31, 46) } else { Color32::from_rgb(255, 255, 255) } }
+#[inline] fn card_inner() -> Color32 { if is_dark() { Color32::from_rgb(31, 42, 61) } else { Color32::from_rgb(244, 247, 252) } }
+#[inline] fn gold() -> Color32 { if is_dark() { Color32::from_rgb(249, 115, 22) } else { Color32::from_rgb(234, 88, 12) } }
+#[inline] fn accent_green() -> Color32 { if is_dark() { Color32::from_rgb(16, 185, 129) } else { Color32::from_rgb(5, 150, 105) } }
+#[inline] fn accent_blue() -> Color32 { if is_dark() { Color32::from_rgb(56, 189, 248) } else { Color32::from_rgb(2, 132, 199) } }
+#[inline] fn text_dark() -> Color32 { if is_dark() { Color32::from_rgb(241, 245, 249) } else { Color32::from_rgb(15, 23, 42) } }
+#[inline] fn text_muted() -> Color32 { if is_dark() { Color32::from_rgb(148, 163, 184) } else { Color32::from_rgb(100, 116, 139) } }
+#[inline] fn border_subtle() -> Color32 { if is_dark() { Color32::from_rgb(48, 66, 94) } else { Color32::from_rgb(203, 213, 225) } }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drawer {
@@ -84,20 +87,32 @@ struct StudioApp {
     preview_act: Option<(Act, Instant)>,
 }
 
+fn apply_egui_theme(ctx: &egui::Context, dark: bool) {
+    DARK_MODE.store(dark, Ordering::Relaxed);
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = bg_warm();
+    visuals.window_fill = card_white();
+    visuals.widgets.noninteractive.bg_fill = card_inner();
+    visuals.widgets.inactive.bg_fill = card_inner();
+    visuals.widgets.hovered.bg_fill = if dark {
+        Color32::from_rgb(39, 53, 77)
+    } else {
+        Color32::from_rgb(226, 232, 240)
+    };
+    visuals.widgets.active.bg_fill = gold();
+    visuals.selection.bg_fill = accent_blue();
+    visuals.selection.stroke = Stroke::new(1.5_f32, accent_blue());
+    ctx.set_visuals(visuals);
+}
+
 impl StudioApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = BG_WARM;
-        visuals.window_fill = CARD_WHITE;
-        visuals.widgets.noninteractive.bg_fill = CARD_INNER;
-        visuals.widgets.inactive.bg_fill = CARD_INNER;
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(39, 53, 77);
-        visuals.widgets.active.bg_fill = GOLD;
-        visuals.selection.bg_fill = ACCENT_BLUE;
-        visuals.selection.stroke = Stroke::new(1.5_f32, ACCENT_BLUE);
-        cc.egui_ctx.set_visuals(visuals);
-
         let settings = load_settings();
+        apply_egui_theme(&cc.egui_ctx, settings.dark_mode);
         let mut lang = Lang::new();
         if !settings.language.is_empty() {
             lang.use_lang(&settings.language);
@@ -276,12 +291,15 @@ impl StudioApp {
             self.stage_anim.play(Act::Sit, false);
         }
 
+        if self.stage_anim.act == Act::ChaseTail {
+            self.stage_anim.gait = 2.8;
+        }
         self.stage_anim.step(dt);
         let shadow = if self.settings.shading { 1.0 } else { 0.0 };
         let frame = Rig::build_with_toy(
             self.stage_anim.pose,
             style,
-            self.stage_anim.heading,
+            self.stage_anim.heading + self.stage_anim.spin(),
             self.stage_anim.eyes(),
             -1.0,
             self.stage_anim.time,
@@ -351,13 +369,16 @@ impl StudioApp {
 impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let mut changed = false;
+        if is_dark() != self.settings.dark_mode {
+            apply_egui_theme(ctx, self.settings.dark_mode);
+        }
         let style = self.current_style();
         self.ensure_thumbnails(ctx, &style);
         self.update_stage_animation(ctx, &style);
 
         // Top Bar (5 cute paw-icon menu tabs + avatar)
         egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::new().fill(BG_WARM).inner_margin(egui::Margin::symmetric(22, 14)))
+            .frame(egui::Frame::new().fill(bg_warm()).inner_margin(egui::Margin::symmetric(22, 14)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     // Left brand
@@ -384,7 +405,7 @@ impl eframe::App for StudioApp {
                         egui::RichText::new("Cat cursor")
                             .size(20.0)
                             .strong()
-                            .color(TEXT_DARK),
+                            .color(text_dark()),
                     );
 
                     // Right controls: Avatar + 5 menu tabs (Umum, Aksi, Kursor, Semua pose, Pilih hewan)
@@ -396,10 +417,10 @@ impl eframe::App for StudioApp {
                         ui.painter().circle(
                             av_rect.center(),
                             21.0,
-                            CARD_WHITE,
+                            card_white(),
                             Stroke::new(
                                 if av_active { 2.5_f32 } else { 1.5_f32 },
-                                if av_active { GOLD } else { BORDER_SUBTLE },
+                                if av_active { gold() } else { border_subtle() },
                             ),
                         );
                         if let Some(tex) = &self.avatar_tex {
@@ -413,6 +434,21 @@ impl eframe::App for StudioApp {
                         }
                         if av_resp.clicked() {
                             self.drawer = if av_active { Drawer::None } else { Drawer::Animals };
+                        }
+
+                        ui.add_space(6.0);
+                        let theme_tip = if self.settings.dark_mode {
+                            self.t("Switch to Light mode", "Ganti ke Mode Terang")
+                        } else {
+                            self.t("Switch to Dark mode", "Ganti ke Mode Gelap")
+                        };
+                        if theme_icon_button(ui, self.settings.dark_mode)
+                            .on_hover_text(theme_tip)
+                            .clicked()
+                        {
+                            self.settings.dark_mode = !self.settings.dark_mode;
+                            apply_egui_theme(ctx, self.settings.dark_mode);
+                            changed = true;
                         }
 
                         ui.add_space(8.0);
@@ -506,7 +542,7 @@ impl eframe::App for StudioApp {
                 .exact_width(390.0)
                 .frame(
                     egui::Frame::new()
-                        .fill(BG_WARM)
+                        .fill(bg_warm())
                         .inner_margin(egui::Margin {
                             left: 6,
                             right: 16,
@@ -516,9 +552,9 @@ impl eframe::App for StudioApp {
                 )
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(CARD_WHITE)
+                        .fill(card_white())
                         .corner_radius(CornerRadius::same(22))
-                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                        .stroke(Stroke::new(1.0_f32, border_subtle()))
                         .inner_margin(egui::Margin::same(16))
                         .show(ui, |ui| {
                             ui.set_min_height(ui.available_height());
@@ -543,7 +579,7 @@ impl eframe::App for StudioApp {
 
         // Main Center Area
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG_WARM).inner_margin(egui::Margin::symmetric(28, 8)))
+            .frame(egui::Frame::new().fill(bg_warm()).inner_margin(egui::Margin::symmetric(28, 8)))
             .show(ctx, |ui| {
                 let drawer_open = self.drawer != Drawer::None;
 
@@ -581,7 +617,7 @@ impl eframe::App for StudioApp {
                                 egui::RichText::new(title)
                                     .size(26.0)
                                     .strong()
-                                    .color(TEXT_DARK),
+                                    .color(text_dark()),
                             );
                             ui.add_space(10.0);
                             ui.label(
@@ -590,15 +626,15 @@ impl eframe::App for StudioApp {
                                     "Titik menandai posisi klik yang tepat. Untuk mengganti hewan, warna, atau ukuran, klik gambar di pojok kanan atas.",
                                 ))
                                 .size(14.5)
-                                .color(TEXT_MUTED),
+                                .color(text_muted()),
                             );
                             ui.add_space(18.0);
 
                             // Main on/off card
                             egui::Frame::new()
-                                .fill(CARD_WHITE)
+                                .fill(card_white())
                                 .corner_radius(CornerRadius::same(16))
-                                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                .stroke(Stroke::new(1.0_f32, border_subtle()))
                                 .inner_margin(egui::Margin::symmetric(16, 14))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
@@ -607,7 +643,7 @@ impl eframe::App for StudioApp {
                                                 egui::RichText::new(format!("{} cursor", style.name))
                                                     .size(16.0)
                                                     .strong()
-                                                    .color(TEXT_DARK),
+                                                    .color(text_dark()),
                                             );
                                             ui.label(
                                                 egui::RichText::new(if self.settings.enabled {
@@ -616,7 +652,7 @@ impl eframe::App for StudioApp {
                                                     self.t("Off, using your normal pointer", "Nonaktif, memakai kursor biasa")
                                                 })
                                                 .size(13.0)
-                                                .color(TEXT_MUTED),
+                                                .color(text_muted()),
                                             );
                                         });
                                         ui.with_layout(
@@ -637,7 +673,7 @@ impl eframe::App for StudioApp {
                                     "Tutup jendela ini dan kucing tetap berjalan. Ikon di dekat jam membuka jendela ini kembali.",
                                 ))
                                 .size(12.0)
-                                .color(TEXT_MUTED),
+                                .color(text_muted()),
                             );
                             ui.add_space(6.0);
                             if ui
@@ -646,7 +682,7 @@ impl eframe::App for StudioApp {
                                         egui::RichText::new(self.t("Quit Cat cursor", "Keluar Cat cursor"))
                                             .size(13.0)
                                             .strong()
-                                            .color(TEXT_DARK),
+                                            .color(text_dark()),
                                     )
                                     .frame(false),
                                 )
@@ -707,6 +743,30 @@ impl eframe::App for StudioApp {
                                             if resp.clicked() {
                                                 self.preview_act = Some((act, Instant::now()));
                                                 self.stage_anim.play(act, true);
+                                                if self.settings.sounds {
+                                                    let st = self.current_style();
+                                                    let vol = self.settings.sound_volume as f32;
+                                                    match act {
+                                                        Act::Meow => {
+                                                            self.sound_player
+                                                                .play_ambient(st.animal, vol);
+                                                        }
+                                                        Act::Knead | Act::Sleep => {
+                                                            self.sound_player.play(
+                                                                Act::Purr,
+                                                                st.animal,
+                                                                vol,
+                                                            );
+                                                        }
+                                                        _ => {
+                                                            self.sound_player.play(
+                                                                act,
+                                                                st.animal,
+                                                                vol,
+                                                            );
+                                                        }
+                                                    }
+                                                }
                                             }
                                             let label = if self.is_id() {
                                                 label_id
@@ -717,7 +777,7 @@ impl eframe::App for StudioApp {
                                                 egui::RichText::new(label)
                                                     .size(13.0)
                                                     .strong()
-                                                    .color(TEXT_DARK),
+                                                    .color(text_dark()),
                                             );
                                         });
                                     }
@@ -738,25 +798,212 @@ impl eframe::App for StudioApp {
 }
 
 impl StudioApp {
-    fn draw_stage_oval(&self, ui: &mut egui::Ui) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(280.0, 220.0), Sense::hover());
-        let oval_center = Pos2::new(rect.center().x, rect.bottom() - 48.0);
+    fn draw_stage_oval(&mut self, ui: &mut egui::Ui) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(320.0, 230.0), Sense::hover());
+        let oval_center = Pos2::new(rect.center().x, rect.bottom() - 50.0);
         let painter = ui.painter();
 
-        // Golden-orange oval stage with subtle sky-blue outer rim
+        // 3D extruded grassy island platform
+        // 1) Soft ambient ground shadow beneath the floating island
+        draw_ellipse(
+            painter,
+            Pos2::new(oval_center.x, oval_center.y + 20.0),
+            152.0,
+            48.0,
+            Color32::from_rgba_unmultiplied(0, 0, 0, if is_dark() { 95 } else { 42 }),
+        );
+        // 2) 3D soil/earth cylinder wall (extruded downward 14px)
+        for step in (1..=14).rev() {
+            let t = step as f32 / 14.0;
+            let wall_col = Color32::from_rgb(
+                (96.0 - 34.0 * t) as u8,
+                (64.0 - 24.0 * t) as u8,
+                (44.0 - 16.0 * t) as u8,
+            );
+            draw_ellipse(
+                painter,
+                Pos2::new(oval_center.x, oval_center.y + step as f32),
+                144.0 - t * 3.0,
+                44.0 - t * 1.5,
+                wall_col,
+            );
+        }
+        // Subtle 3D rim highlight on soil edge
+        draw_ellipse(
+            painter,
+            Pos2::new(oval_center.x, oval_center.y + 3.0),
+            145.0,
+            44.5,
+            Color32::from_rgb(26, 108, 52),
+        );
+        // 3) Top 3D grass surface with sunlit gradient
         draw_ellipse(
             painter,
             oval_center,
-            128.0,
-            42.5,
-            Color32::from_rgba_unmultiplied(56, 189, 248, 55),
+            144.0,
+            44.0,
+            Color32::from_rgb(34, 139, 68),
         );
-        draw_ellipse(painter, oval_center, 124.0, 39.0, GOLD);
+        draw_ellipse(
+            painter,
+            Pos2::new(oval_center.x - 4.0, oval_center.y - 2.5),
+            134.0,
+            39.0,
+            Color32::from_rgb(52, 174, 84),
+        );
+        draw_ellipse(
+            painter,
+            Pos2::new(oval_center.x - 14.0, oval_center.y - 6.0),
+            98.0,
+            26.0,
+            Color32::from_rgb(82, 202, 104),
+        );
+
+        // 3D Grass tufts & 3D flowers around the lawn
+        let sh_col = Color32::from_rgba_unmultiplied(8, 42, 18, 85);
+        let deep_blade = Color32::from_rgb(20, 96, 44);
+        let mid_blade = Color32::from_rgb(42, 160, 74);
+        let bright_blade = Color32::from_rgb(134, 239, 138);
+        for (gx, gy, sc) in [
+            (-118.0, -8.0, 1.0_f32),
+            (-96.0, 22.0, 1.05),
+            (-58.0, 32.0, 1.1),
+            (-18.0, 34.0, 1.0),
+            (32.0, 33.0, 1.05),
+            (76.0, 26.0, 1.0),
+            (114.0, 8.0, 0.95),
+            (108.0, -18.0, 0.9),
+            (-104.0, -22.0, 0.9),
+            (46.0, -28.0, 0.85),
+            (-44.0, -28.0, 0.85),
+        ] {
+            let b = Pos2::new(oval_center.x + gx, oval_center.y + gy);
+            // Ground contact shadow
+            draw_ellipse(painter, Pos2::new(b.x + 2.0 * sc, b.y + 1.5 * sc), 7.5 * sc, 2.6 * sc, sh_col);
+            // Back shadow blades (tapered 3D polygons)
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(b.x - 2.6 * sc, b.y),
+                    Pos2::new(b.x - 0.6 * sc, b.y),
+                    Pos2::new(b.x - 5.5 * sc, b.y - 10.5 * sc),
+                ],
+                deep_blade,
+                Stroke::NONE,
+            ));
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(b.x + 0.6 * sc, b.y),
+                    Pos2::new(b.x + 2.8 * sc, b.y),
+                    Pos2::new(b.x + 6.2 * sc, b.y - 9.5 * sc),
+                ],
+                deep_blade,
+                Stroke::NONE,
+            ));
+            // Mid 3D blade
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(b.x - 1.6 * sc, b.y + 0.5),
+                    Pos2::new(b.x + 1.6 * sc, b.y + 0.5),
+                    Pos2::new(b.x + 0.8 * sc, b.y - 13.5 * sc),
+                ],
+                mid_blade,
+                Stroke::NONE,
+            ));
+            // Sunlit front highlight blade
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(b.x - 1.0 * sc, b.y + 0.5),
+                    Pos2::new(b.x + 0.4 * sc, b.y + 0.5),
+                    Pos2::new(b.x + 0.6 * sc, b.y - 13.0 * sc),
+                ],
+                bright_blade,
+                Stroke::NONE,
+            ));
+        }
+        // 3D Flowers with stems, ground shadows, perspective petals, and domed centers
+        for (fx, fy, petal_dark, petal_lit) in [
+            (-112.0, 6.0, Color32::from_rgb(226, 232, 240), Color32::from_rgb(255, 255, 255)),
+            (98.0, -6.0, Color32::from_rgb(226, 232, 240), Color32::from_rgb(255, 255, 255)),
+            (12.0, 29.0, Color32::from_rgb(234, 179, 8), Color32::from_rgb(254, 240, 138)),
+            (-64.0, -22.0, Color32::from_rgb(234, 88, 12), Color32::from_rgb(253, 186, 116)),
+        ] {
+            let base = Pos2::new(oval_center.x + fx, oval_center.y + fy);
+            let head = Pos2::new(base.x, base.y - 4.8);
+            draw_ellipse(painter, Pos2::new(base.x + 1.8, base.y + 1.2), 4.5, 1.8, sh_col);
+            painter.line_segment([base, head], Stroke::new(1.6_f32, deep_blade));
+            for i in 0..5 {
+                let ang = (i as f32) * std::f32::consts::TAU / 5.0 - 0.3;
+                let px = head.x + ang.cos() * 3.1;
+                let py = head.y + ang.sin() * 2.1;
+                let col = if ang.sin() < 0.1 { petal_lit } else { petal_dark };
+                draw_ellipse(painter, Pos2::new(px, py), 2.2, 1.5, col);
+            }
+            draw_ellipse(painter, Pos2::new(head.x, head.y + 0.3), 1.9, 1.4, Color32::from_rgb(194, 65, 12));
+            draw_ellipse(painter, Pos2::new(head.x - 0.3, head.y - 0.3), 1.4, 1.0, Color32::from_rgb(251, 146, 60));
+            painter.circle_filled(Pos2::new(head.x - 0.5, head.y - 0.6), 0.5, Color32::from_rgb(254, 249, 195));
+        }
+
+        // Back 3D toys (behind the pet): Feather wand (left) & Plush fish (right)
+        let feather_pos = Pos2::new(oval_center.x - 96.0, oval_center.y - 16.0);
+        // Wand ground shadow
+        painter.line_segment(
+            [Pos2::new(feather_pos.x - 10.0, feather_pos.y + 11.5), Pos2::new(feather_pos.x + 11.0, feather_pos.y - 3.5)],
+            Stroke::new(3.2_f32, sh_col),
+        );
+        // 3D wooden rod (shadow underside + sunlit highlight)
+        painter.line_segment(
+            [Pos2::new(feather_pos.x - 12.0, feather_pos.y + 8.5), Pos2::new(feather_pos.x + 6.0, feather_pos.y - 7.5)],
+            Stroke::new(3.0_f32, Color32::from_rgb(120, 68, 12)),
+        );
+        painter.line_segment(
+            [Pos2::new(feather_pos.x - 12.0, feather_pos.y + 7.7), Pos2::new(feather_pos.x + 6.0, feather_pos.y - 8.3)],
+            Stroke::new(1.3_f32, Color32::from_rgb(217, 155, 67)),
+        );
+        // 3D layered plumes
+        draw_ellipse(painter, Pos2::new(feather_pos.x + 9.0, feather_pos.y - 5.0), 6.5, 3.2, sh_col);
+        for (ox, oy, rx, ry, dark_c, lit_c) in [
+            (11.5_f32, -6.5_f32, 5.2_f32, 3.2_f32, Color32::from_rgb(194, 65, 12), Color32::from_rgb(251, 146, 60)),
+            (5.5, -13.5, 4.4, 3.0, Color32::from_rgb(190, 18, 60), Color32::from_rgb(251, 113, 133)),
+            (8.5, -10.5, 5.4, 3.4, Color32::from_rgb(2, 132, 199), Color32::from_rgb(125, 211, 252)),
+        ] {
+            let fc = Pos2::new(feather_pos.x + ox, feather_pos.y + oy);
+            draw_ellipse(painter, Pos2::new(fc.x + 0.5, fc.y + 0.9), rx, ry, dark_c);
+            draw_ellipse(painter, Pos2::new(fc.x - 0.5, fc.y - 0.6), rx * 0.78, ry * 0.72, lit_c);
+        }
+
+        let fish_pos = Pos2::new(oval_center.x + 92.0, oval_center.y - 14.0);
+        // Fish ground shadow
+        draw_ellipse(painter, Pos2::new(fish_pos.x + 2.5, fish_pos.y + 4.5), 12.5, 5.0, sh_col);
+        // 3D tail fin
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(fish_pos.x + 7.5, fish_pos.y + 0.5),
+                Pos2::new(fish_pos.x + 16.0, fish_pos.y - 5.5),
+                Pos2::new(fish_pos.x + 16.0, fish_pos.y + 6.5),
+            ],
+            Color32::from_rgb(3, 105, 161),
+            Stroke::NONE,
+        ));
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(fish_pos.x + 7.5, fish_pos.y),
+                Pos2::new(fish_pos.x + 15.5, fish_pos.y - 5.5),
+                Pos2::new(fish_pos.x + 14.0, fish_pos.y + 1.0),
+            ],
+            Color32::from_rgb(56, 189, 248),
+            Stroke::NONE,
+        ));
+        // 3D plush fish body (dark belly -> mid cyan -> sunlit top)
+        draw_ellipse(painter, Pos2::new(fish_pos.x, fish_pos.y + 0.8), 10.6, 6.0, Color32::from_rgb(14, 116, 184));
+        draw_ellipse(painter, fish_pos, 10.2, 5.4, Color32::from_rgb(56, 189, 248));
+        draw_ellipse(painter, Pos2::new(fish_pos.x - 1.2, fish_pos.y - 2.0), 7.4, 2.7, Color32::from_rgb(186, 230, 253));
+        painter.circle_filled(Pos2::new(fish_pos.x - 5.2, fish_pos.y - 1.2), 1.6, Color32::from_rgb(15, 23, 42));
+        painter.circle_filled(Pos2::new(fish_pos.x - 5.7, fish_pos.y - 1.7), 0.6, Color32::WHITE);
 
         // Live pet texture
         if let Some(tex) = &self.stage_tex {
             let cat_rect = Rect::from_center_size(
-                Pos2::new(rect.center().x + 4.0, rect.bottom() - 102.0),
+                Pos2::new(rect.center().x + 4.0, rect.bottom() - 104.0),
                 Vec2::new(230.0, 208.0),
             );
             painter.image(
@@ -767,15 +1014,106 @@ impl StudioApp {
             );
         }
 
-        // Pointer indicator on the oval
-        let ptr_pos = Pos2::new(oval_center.x - 42.0, oval_center.y + 8.0);
+        // Front 3D toys (clickable on the grass!): Yarn ball (left) & Plush mouse (right)
+        let yarn_pos = Pos2::new(oval_center.x - 84.0, oval_center.y + 12.0);
+        // 3D ground shadow + trailing yarn shadow
+        draw_ellipse(painter, Pos2::new(yarn_pos.x + 2.5, yarn_pos.y + 6.5), 11.5, 5.2, sh_col);
+        painter.line_segment(
+            [Pos2::new(yarn_pos.x + 8.0, yarn_pos.y + 6.8), Pos2::new(yarn_pos.x + 21.0, yarn_pos.y + 11.8)],
+            Stroke::new(2.2_f32, sh_col),
+        );
+        // 3D spherical shading (shadow base -> mid sphere -> sunlit crescent -> specular)
+        painter.circle_filled(yarn_pos, 10.4, Color32::from_rgb(154, 52, 18));
+        painter.circle_filled(Pos2::new(yarn_pos.x - 0.8, yarn_pos.y - 0.9), 9.4, Color32::from_rgb(249, 115, 22));
+        draw_ellipse(painter, Pos2::new(yarn_pos.x - 2.6, yarn_pos.y - 3.2), 6.0, 4.4, Color32::from_rgb(251, 146, 60));
+        draw_ellipse(painter, Pos2::new(yarn_pos.x - 3.8, yarn_pos.y - 4.6), 2.8, 1.8, Color32::from_rgb(254, 215, 170));
+        // 3D curved wrap strands
+        painter.line_segment(
+            [Pos2::new(yarn_pos.x - 8.2, yarn_pos.y - 2.2), Pos2::new(yarn_pos.x + 7.5, yarn_pos.y + 4.0)],
+            Stroke::new(1.5_f32, Color32::from_rgb(254, 215, 170)),
+        );
+        painter.line_segment(
+            [Pos2::new(yarn_pos.x - 6.0, yarn_pos.y + 5.5), Pos2::new(yarn_pos.x + 5.5, yarn_pos.y - 5.8)],
+            Stroke::new(1.5_f32, Color32::from_rgb(253, 186, 116)),
+        );
+        painter.line_segment(
+            [Pos2::new(yarn_pos.x + 8.0, yarn_pos.y + 5.2), Pos2::new(yarn_pos.x + 20.5, yarn_pos.y + 10.2)],
+            Stroke::new(1.8_f32, Color32::from_rgb(249, 115, 22)),
+        );
+
+        let mouse_pos = Pos2::new(oval_center.x + 78.0, oval_center.y + 14.0);
+        // Mouse ground shadow + tail shadow
+        draw_ellipse(painter, Pos2::new(mouse_pos.x + 2.5, mouse_pos.y + 5.0), 12.2, 5.2, sh_col);
+        painter.line_segment(
+            [Pos2::new(mouse_pos.x + 10.5, mouse_pos.y + 2.8), Pos2::new(mouse_pos.x + 21.0, mouse_pos.y - 2.2)],
+            Stroke::new(2.0_f32, sh_col),
+        );
+        // 3D mouse body (dark belly -> mid plush -> sunlit back)
+        draw_ellipse(painter, Pos2::new(mouse_pos.x, mouse_pos.y + 0.8), 10.8, 6.4, Color32::from_rgb(100, 116, 139));
+        draw_ellipse(painter, mouse_pos, 10.4, 5.8, Color32::from_rgb(203, 213, 225));
+        draw_ellipse(painter, Pos2::new(mouse_pos.x - 1.0, mouse_pos.y - 2.2), 7.4, 2.8, Color32::from_rgb(241, 245, 249));
+        // 3D ears (outer grey rim + pink inner)
+        for (ex, ey) in [(-4.0_f32, -5.2_f32), (1.0, -5.4)] {
+            let ec = Pos2::new(mouse_pos.x + ex, mouse_pos.y + ey);
+            painter.circle_filled(ec, 3.6, Color32::from_rgb(148, 163, 184));
+            painter.circle_filled(Pos2::new(ec.x - 0.3, ec.y - 0.3), 2.5, Color32::from_rgb(244, 114, 182));
+        }
+        // Glossy 3D eye + nose + tail
+        painter.circle_filled(Pos2::new(mouse_pos.x - 7.0, mouse_pos.y - 1.0), 1.5, Color32::from_rgb(15, 23, 42));
+        painter.circle_filled(Pos2::new(mouse_pos.x - 7.4, mouse_pos.y - 1.4), 0.5, Color32::WHITE);
+        painter.circle_filled(Pos2::new(mouse_pos.x - 10.3, mouse_pos.y + 0.5), 2.0, Color32::from_rgb(236, 72, 153));
+        painter.circle_filled(Pos2::new(mouse_pos.x - 10.7, mouse_pos.y + 0.1), 0.6, Color32::from_rgb(251, 207, 232));
+        painter.line_segment(
+            [Pos2::new(mouse_pos.x + 10.0, mouse_pos.y + 1.0), Pos2::new(mouse_pos.x + 20.5, mouse_pos.y - 4.0)],
+            Stroke::new(1.6_f32, Color32::from_rgb(244, 114, 182)),
+        );
+
+        // Allow clicking any toy on the grass to play with it
+        for (toy_id, center) in [
+            ("yarn", yarn_pos),
+            ("mouse", mouse_pos),
+            ("feather", feather_pos),
+            ("fish", fish_pos),
+        ] {
+            let hit = Rect::from_center_size(center, Vec2::splat(28.0));
+            let resp = ui.interact(hit, ui.id().with(("grass_toy", toy_id)), Sense::click());
+            if resp.hovered() {
+                painter.circle_stroke(center, 13.5, Stroke::new(1.5_f32, gold()));
+            }
+            if resp.clicked() {
+                self.settings.toy = toy_id.to_string();
+                save_settings(&self.settings);
+                self.preview_act = Some((Act::Play, Instant::now()));
+                self.stage_anim.play(Act::Play, true);
+            }
+        }
+
+        // Pointer indicator on the grass
+        let ptr_pos = Pos2::new(oval_center.x - 36.0, oval_center.y + 10.0);
+        let ptr_col = self
+            .settings
+            .pointer_color
+            .as_deref()
+            .and_then(|h| {
+                let h = h.trim().trim_start_matches('#');
+                if h.len() == 6 {
+                    Some(Color32::from_rgb(
+                        u8::from_str_radix(&h[0..2], 16).ok()?,
+                        u8::from_str_radix(&h[2..4], 16).ok()?,
+                        u8::from_str_radix(&h[4..6], 16).ok()?,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(text_dark);
         match self.settings.pointer_style {
             PointerStyle::Dot => {
-                painter.circle_filled(ptr_pos, 7.5, CARD_WHITE);
-                painter.circle_filled(ptr_pos, 5.2, Color32::from_rgb(160, 75, 35));
+                painter.circle_filled(ptr_pos, 7.5, card_white());
+                painter.circle_filled(ptr_pos, 5.2, ptr_col);
             }
             PointerStyle::PawPrint => {
-                draw_paw_icon(painter, ptr_pos, 11.0, TEXT_DARK, Some(CARD_WHITE));
+                draw_paw_icon(painter, ptr_pos, 11.0, ptr_col, Some(card_white()));
             }
             PointerStyle::Arrow => {
                 painter.text(
@@ -783,7 +1121,7 @@ impl StudioApp {
                     egui::Align2::CENTER_CENTER,
                     "↖",
                     egui::FontId::proportional(20.0),
-                    TEXT_DARK,
+                    ptr_col,
                 );
             }
         }
@@ -792,13 +1130,13 @@ impl StudioApp {
     fn draw_drawer_header(&mut self, ui: &mut egui::Ui, title: &str, icon: NavIcon) {
         ui.horizontal(|ui| {
             let (irec, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-            draw_nav_icon(ui.painter(), irec.center(), icon, GOLD);
+            draw_nav_icon(ui.painter(), irec.center(), icon, gold());
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(title)
                     .size(20.0)
                     .strong()
-                    .color(TEXT_DARK),
+                    .color(text_dark()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if close_x_button(ui).clicked() {
@@ -821,12 +1159,12 @@ impl StudioApp {
                     "Menandai titik klik yang tepat",
                 ))
                 .size(13.5)
-                .color(TEXT_MUTED),
+                .color(text_muted()),
             );
             ui.add_space(8.0);
 
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -851,6 +1189,41 @@ impl StudioApp {
                             s2,
                             &mut self.settings.show_everywhere,
                         );
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(self.t("Typing corner", "Sudut saat mengetik"))
+                                .size(13.0)
+                                .color(text_muted()),
+                        );
+                        ui.add_space(4.0);
+                        let corners = [
+                            ("bottom-right", self.t("Bottom right", "Kanan bawah")),
+                            ("bottom-left", self.t("Bottom left", "Kiri bawah")),
+                            ("top-right", self.t("Top right", "Kanan atas")),
+                            ("top-left", self.t("Top left", "Kiri atas")),
+                            ("auto", self.t("Auto", "Otomatis")),
+                        ];
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for (id, label) in corners {
+                                let active = self.settings.typing_corner == id;
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(label)
+                                        .size(12.5)
+                                        .color(if active { bg_warm() } else { text_dark() }),
+                                )
+                                .fill(if active { gold() } else { card_white() })
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    if active { gold() } else { border_subtle() },
+                                ))
+                                .corner_radius(CornerRadius::same(12));
+                                if ui.add(btn).clicked() {
+                                    self.settings.typing_corner = id.to_string();
+                                    changed = true;
+                                }
+                            }
+                        });
                         ui.add_space(8.0);
                         let t3 = self.t("Show in screenshots", "Tampil di tangkapan layar");
                         let s3 = self.t(
@@ -869,7 +1242,7 @@ impl StudioApp {
 
                 // 3-card pointer selector: Paw print | Dot | Your own
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
@@ -890,9 +1263,9 @@ impl StudioApp {
                                 p.rect(
                                     rect,
                                     CornerRadius::same(12),
-                                    if active { CARD_WHITE } else { Color32::TRANSPARENT },
+                                    if active { card_white() } else { Color32::TRANSPARENT },
                                     if active {
-                                        Stroke::new(2.0_f32, GOLD)
+                                        Stroke::new(2.0_f32, gold())
                                     } else {
                                         Stroke::NONE
                                     },
@@ -903,15 +1276,32 @@ impl StudioApp {
                                         Pos2::new(rect.left(), rect.bottom() - 24.0),
                                         rect.max,
                                     );
-                                    p.rect_filled(band, CornerRadius::same(8), GOLD);
+                                    p.rect_filled(band, CornerRadius::same(8), gold());
                                 }
                                 let icon_c = Pos2::new(rect.center().x, rect.top() + 28.0);
+                                let ptr_col = self
+                                    .settings
+                                    .pointer_color
+                                    .as_deref()
+                                    .and_then(|h| {
+                                        let h = h.trim().trim_start_matches('#');
+                                        if h.len() == 6 {
+                                            Some(Color32::from_rgb(
+                                                u8::from_str_radix(&h[0..2], 16).ok()?,
+                                                u8::from_str_radix(&h[2..4], 16).ok()?,
+                                                u8::from_str_radix(&h[4..6], 16).ok()?,
+                                            ))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(text_dark());
                                 match ps {
                                     PointerStyle::PawPrint => {
-                                        draw_paw_icon(p, icon_c, 13.0, TEXT_DARK, None);
+                                        draw_paw_icon(p, icon_c, 13.0, ptr_col, None);
                                     }
                                     PointerStyle::Dot => {
-                                        p.circle_filled(icon_c, 6.0, TEXT_DARK);
+                                        p.circle_filled(icon_c, 6.0, ptr_col);
                                     }
                                     PointerStyle::Arrow => {
                                         p.text(
@@ -919,7 +1309,7 @@ impl StudioApp {
                                             egui::Align2::CENTER_CENTER,
                                             "↖",
                                             egui::FontId::proportional(22.0),
-                                            TEXT_DARK,
+                                            ptr_col,
                                         );
                                     }
                                 }
@@ -928,10 +1318,67 @@ impl StudioApp {
                                     egui::Align2::CENTER_CENTER,
                                     label,
                                     egui::FontId::proportional(11.5),
-                                    TEXT_DARK,
+                                    text_dark(),
                                 );
                                 if resp.clicked() {
                                     self.settings.pointer_style = ps;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.add_space(10.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            ui.label(
+                                egui::RichText::new(self.t("Cursor colour", "Warna kursor"))
+                                    .size(12.5)
+                                    .color(text_muted()),
+                            );
+                            let def_active = self.settings.pointer_color.is_none();
+                            let def_btn = egui::Button::new(
+                                egui::RichText::new(self.t("Default", "Bawaan"))
+                                    .size(11.5)
+                                    .color(if def_active { bg_warm() } else { text_dark() }),
+                            )
+                            .fill(if def_active { gold() } else { card_white() })
+                            .stroke(Stroke::new(1.0_f32, if def_active { gold() } else { border_subtle() }))
+                            .corner_radius(CornerRadius::same(10));
+                            if ui.add(def_btn).clicked() {
+                                self.settings.pointer_color = None;
+                                changed = true;
+                            }
+                            for (hex, r, g, b) in [
+                                ("#141417", 20u8, 20u8, 23u8),
+                                ("#F97316", 249, 115, 22),
+                                ("#10B981", 16, 185, 129),
+                                ("#38BDF8", 56, 189, 248),
+                                ("#EBB935", 235, 185, 53),
+                                ("#F43F5E", 244, 63, 94),
+                                ("#A855F7", 168, 85, 247),
+                                ("#F8FAFC", 248, 250, 252),
+                            ] {
+                                let selected = self
+                                    .settings
+                                    .pointer_color
+                                    .as_deref()
+                                    .is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                                let (sw_rect, sw_resp) =
+                                    ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::click());
+                                ui.painter().circle_filled(
+                                    sw_rect.center(),
+                                    8.0,
+                                    Color32::from_rgb(r, g, b),
+                                );
+                                ui.painter().circle_stroke(
+                                    sw_rect.center(),
+                                    9.0,
+                                    Stroke::new(
+                                        if selected { 2.0_f32 } else { 1.0_f32 },
+                                        if selected { gold() } else { border_subtle() },
+                                    ),
+                                );
+                                if sw_resp.clicked() {
+                                    self.settings.pointer_color = Some(hex.to_string());
                                     changed = true;
                                 }
                             }
@@ -940,7 +1387,7 @@ impl StudioApp {
 
                 ui.add_space(12.0);
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -954,6 +1401,16 @@ impl StudioApp {
                         });
                         changed |= ui
                             .add(egui::Slider::new(&mut self.settings.size, 36.0..=150.0).show_value(false))
+                            .changed();
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(self.t("Pet distance", "Jarak pet dari kursor")).strong());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(format!("{:.0} px", self.settings.cursor_distance));
+                            });
+                        });
+                        changed |= ui
+                            .add(egui::Slider::new(&mut self.settings.cursor_distance, 10.0..=120.0).show_value(false))
                             .changed();
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
@@ -977,7 +1434,7 @@ impl StudioApp {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -1013,7 +1470,7 @@ impl StudioApp {
 
                 ui.add_space(10.0);
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -1026,8 +1483,12 @@ impl StudioApp {
                             (Act::Sneeze, self.t("Sneeze", "Bersin")),
                             (Act::ChaseTail, self.t("Chase tail", "Kejar ekor")),
                             (Act::Backflip, self.t("Backflip", "Salto")),
+                            (Act::Wave, self.t("Wave", "Melambai")),
+                            (Act::Yawn, self.t("Yawn", "Menguap")),
+                            (Act::Startle, self.t("Startle", "Kaget")),
                         ];
                         ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 7.0);
                             for (act, lbl) in tricks {
                                 if pill_button(ui, lbl, self.stage_anim.act == act).clicked() {
                                     self.preview_act = Some((act, Instant::now()));
@@ -1039,7 +1500,76 @@ impl StudioApp {
 
                 ui.add_space(10.0);
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(self.t(
+                                    "Random actions (Idle & Typing)",
+                                    "Aksi acak (Diam & Mengetik)",
+                                ))
+                                .strong(),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if pill_button(ui, self.t("None", "Kosong"), false).clicked() {
+                                    self.settings.random_actions.clear();
+                                    changed = true;
+                                }
+                                if pill_button(ui, self.t("All", "Semua"), false).clicked() {
+                                    self.settings.random_actions = vec![
+                                        "play".into(),
+                                        "knead".into(),
+                                        "sneeze".into(),
+                                        "chase_tail".into(),
+                                        "backflip".into(),
+                                        "jump".into(),
+                                        "yawn".into(),
+                                        "wave".into(),
+                                        "dance".into(),
+                                        "stretch".into(),
+                                        "startle".into(),
+                                    ];
+                                    changed = true;
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let pool = [
+                            ("play", self.t("Play toy", "Main mainan")),
+                            ("knead", self.t("Knead", "Pijat")),
+                            ("sneeze", self.t("Sneeze", "Bersin")),
+                            ("chase_tail", self.t("Chase tail", "Kejar ekor")),
+                            ("backflip", self.t("Backflip", "Salto")),
+                            ("jump", self.t("Jump", "Lompat")),
+                            ("yawn", self.t("Yawn", "Menguap")),
+                            ("wave", self.t("Wave", "Melambai")),
+                            ("dance", self.t("Dance", "Joget")),
+                            ("stretch", self.t("Stretch", "Regangkan")),
+                            ("startle", self.t("Startle", "Kaget")),
+                        ];
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 7.0);
+                            for (id, lbl) in pool {
+                                let enabled =
+                                    self.settings.random_actions.iter().any(|x| x == id);
+                                if pill_button(ui, lbl, enabled).clicked() {
+                                    if enabled {
+                                        self.settings.random_actions.retain(|x| x != id);
+                                    } else {
+                                        self.settings.random_actions.push(id.to_string());
+                                    }
+                                    changed = true;
+                                }
+                            }
+                        });
+                    });
+
+                ui.add_space(10.0);
+                egui::Frame::new()
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -1071,7 +1601,7 @@ impl StudioApp {
 
                 ui.add_space(10.0);
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
@@ -1092,6 +1622,7 @@ impl StudioApp {
                             (Some(Power::Stars), self.t("Stars", "Bintang")),
                         ];
                         ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 7.0);
                             for (p, label) in powers {
                                 if pill_button(ui, label, self.settings.power_override == p)
                                     .clicked()
@@ -1099,6 +1630,60 @@ impl StudioApp {
                                     self.settings.power_override = p;
                                     changed = true;
                                 }
+                            }
+                        });
+                        ui.add_space(10.0);
+                        let cur_accent = self.current_style().accent;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(self.t("Power colour", "Warna kekuatan"))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(text_muted()),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if pill_button(
+                                    ui,
+                                    self.t("Default", "Bawaan"),
+                                    self.settings.custom_accent.is_none(),
+                                )
+                                .clicked()
+                                {
+                                    self.settings.custom_accent = None;
+                                    changed = true;
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(7.0, 6.0);
+                            for hex in [
+                                "FDE047", "F97316", "38BDF8", "10B981", "A855F7", "F43F5E",
+                                "3B82F6", "F8FAFC",
+                            ] {
+                                let active = self
+                                    .settings
+                                    .custom_accent
+                                    .as_deref()
+                                    .is_some_and(|c| c.eq_ignore_ascii_case(hex));
+                                if color_swatch_btn(ui, hex, active).clicked() {
+                                    self.settings.custom_accent = Some(hex.to_string());
+                                    changed = true;
+                                }
+                            }
+                            let v = cat_core::Style::hex_vec(&cur_accent);
+                            let mut srgba = [
+                                (v.x * 255.0).round() as u8,
+                                (v.y * 255.0).round() as u8,
+                                (v.z * 255.0).round() as u8,
+                                255u8,
+                            ];
+                            if ui.color_edit_button_srgba_unmultiplied(&mut srgba).changed() {
+                                self.settings.custom_accent = Some(format!(
+                                    "{:02X}{:02X}{:02X}",
+                                    srgba[0], srgba[1], srgba[2]
+                                ));
+                                changed = true;
                             }
                         });
                     });
@@ -1113,11 +1698,21 @@ impl StudioApp {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Frame::new()
-                    .fill(CARD_INNER)
+                    .fill(card_inner())
                     .corner_radius(CornerRadius::same(14))
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        let td = self.t("Dark mode", "Mode gelap");
+                        let sd = self.t(
+                            "Switch between dark and light panel theme",
+                            "Ganti tampilan panel antara mode gelap dan terang",
+                        );
+                        if setting_toggle_row(ui, td, sd, &mut self.settings.dark_mode) {
+                            apply_egui_theme(ui.ctx(), self.settings.dark_mode);
+                            changed = true;
+                        }
+                        ui.add_space(8.0);
                         let ts = self.t("Sounds", "Suara");
                         let ss = self.t("The noises your animal makes", "Suara yang dibuat hewan");
                         changed |= setting_toggle_row(ui, ts, ss, &mut self.settings.sounds);
@@ -1161,14 +1756,56 @@ impl StudioApp {
                                 )
                                 .changed();
                             ui.add_space(4.0);
-                            let test_lbl = self.t("Test animal sound", "Coba suara hewan");
-                            if pill_button(ui, test_lbl, false).clicked() {
-                                let st = self.current_style();
-                                self.sound_player
-                                    .play_ambient(st.animal, self.settings.sound_volume as f32);
-                                self.preview_act = Some((Act::Meow, Instant::now()));
-                                self.stage_anim.play(Act::Meow, true);
-                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let test_lbl = self.t("Test animal sound", "Coba suara hewan");
+                                if pill_button(ui, test_lbl, false).clicked() {
+                                    let st = self.current_style();
+                                    self.sound_player
+                                        .play_ambient(st.animal, self.settings.sound_volume as f32);
+                                    self.preview_act = Some((Act::Meow, Instant::now()));
+                                    self.stage_anim.play(Act::Meow, true);
+                                }
+                                let purr_lbl = self.t("Test purr / growl", "Coba dengkuran");
+                                if pill_button(ui, purr_lbl, false).clicked() {
+                                    let st = self.current_style();
+                                    self.sound_player.play(
+                                        Act::Purr,
+                                        st.animal,
+                                        self.settings.sound_volume as f32,
+                                    );
+                                    self.preview_act = Some((Act::Knead, Instant::now()));
+                                    self.stage_anim.play(Act::Knead, true);
+                                }
+                            });
+                        }
+
+                        ui.add_space(10.0);
+                        let tcpu = self.t("Save CPU on high load", "Hemat CPU saat beban tinggi");
+                        let scpu = self.t(
+                            "Hide pet and show only cursor when CPU exceeds limit",
+                            "Sembunyikan hewan dan tampilkan kursor saja saat CPU melewati batas",
+                        );
+                        changed |= setting_toggle_row(ui, tcpu, scpu, &mut self.settings.cpu_saver);
+                        if self.settings.cpu_saver {
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(self.t("CPU limit", "Batas CPU")).strong(),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(format!("{:.0}%", self.settings.cpu_threshold));
+                                    },
+                                );
+                            });
+                            changed |= ui
+                                .add(
+                                    egui::Slider::new(&mut self.settings.cpu_threshold, 70.0..=98.0)
+                                        .step_by(1.0)
+                                        .show_value(false),
+                                )
+                                .changed();
                         }
 
                         ui.add_space(10.0);
@@ -1188,12 +1825,12 @@ impl StudioApp {
                                         "Mengaktifkan dan mematikan",
                                     ))
                                     .size(11.5)
-                                    .color(TEXT_MUTED),
+                                    .color(text_muted()),
                                 );
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 egui::Frame::new()
-                                    .fill(CARD_WHITE)
+                                    .fill(card_white())
                                     .corner_radius(CornerRadius::same(12))
                                     .inner_margin(egui::Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
@@ -1293,7 +1930,7 @@ impl StudioApp {
                                 oval_c,
                                 32.0,
                                 11.0,
-                                if active { GOLD } else { CARD_INNER },
+                                if active { gold() } else { card_inner() },
                             );
                             if let Some(tex) = self.animal_texs.get(&s.id) {
                                 ui.painter().image(
@@ -1312,7 +1949,7 @@ impl StudioApp {
                                 egui::RichText::new(&s.name)
                                     .size(11.5)
                                     .strong()
-                                    .color(if active { TEXT_DARK } else { TEXT_MUTED }),
+                                    .color(if active { text_dark() } else { text_muted() }),
                             );
                         });
                     }
@@ -1324,7 +1961,7 @@ impl StudioApp {
 
             // Shading toggle card
             egui::Frame::new()
-                .fill(CARD_INNER)
+                .fill(card_inner())
                 .corner_radius(CornerRadius::same(14))
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
@@ -1354,7 +1991,7 @@ impl StudioApp {
             ui.add_space(4.0);
 
             egui::Frame::new()
-                .fill(CARD_INNER)
+                .fill(card_inner())
                 .corner_radius(CornerRadius::same(14))
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
@@ -1362,7 +1999,7 @@ impl StudioApp {
                     ui.label(
                         egui::RichText::new(self.t("Fur presets:", "Pilihan warna bulu:"))
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(text_muted()),
                     );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -1448,7 +2085,7 @@ impl StudioApp {
                         (Pattern::Suit, self.t("Suit", "Kostum")),
                         (Pattern::Hood, self.t("Hood", "Kerudung")),
                     ];
-                    ui.label(egui::RichText::new(self.t("Pattern:", "Pola:")).size(12.0).color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(self.t("Pattern:", "Pola:")).size(12.0).color(text_muted()));
                     ui.add_space(3.0);
                     ui.horizontal_wrapped(|ui| {
                         for (p, name) in pats {
@@ -1471,7 +2108,7 @@ impl StudioApp {
                         (Accessory::Crown, self.t("Crown", "Mahkota")),
                         (Accessory::Scarf, self.t("Scarf", "Syal")),
                     ];
-                    ui.label(egui::RichText::new(self.t("Wear:", "Aksesori:")).size(12.0).color(TEXT_MUTED));
+                    ui.label(egui::RichText::new(self.t("Wear:", "Aksesori:")).size(12.0).color(text_muted()));
                     ui.add_space(3.0);
                     ui.horizontal_wrapped(|ui| {
                         for (a, name) in wears {
@@ -1486,7 +2123,7 @@ impl StudioApp {
                     ui.label(
                         egui::RichText::new(self.t("Accessory colour:", "Warna aksesori:"))
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(text_muted()),
                     );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -1508,44 +2145,124 @@ impl StudioApp {
     }
 }
 
+fn theme_icon_button(ui: &mut egui::Ui, dark: bool) -> egui::Response {
+    let (alloc, resp) = ui.allocate_exact_size(Vec2::new(36.0, 38.0), Sense::click());
+    let pressed = resp.is_pointer_button_down_on();
+    let dy = if pressed { 2.0 } else { 0.0 };
+    let c_base = Pos2::new(alloc.center().x, alloc.center().y - 1.0);
+    let c = Pos2::new(c_base.x, c_base.y + dy);
+    let r = 16.5;
+
+    // 3D bottom lip
+    let lip_col = if resp.hovered() {
+        accent_blue()
+    } else {
+        border_subtle()
+    };
+    ui.painter().circle_filled(Pos2::new(c_base.x, c_base.y + 2.5), r, lip_col);
+    ui.painter().circle(
+        c,
+        r,
+        card_white(),
+        Stroke::new(
+            1.4_f32,
+            if resp.hovered() {
+                accent_blue()
+            } else {
+                border_subtle()
+            },
+        ),
+    );
+
+    if dark {
+        // Crescent moon + tiny star
+        let moon_col = Color32::from_rgb(250, 204, 21);
+        ui.painter().circle_filled(Pos2::new(c.x - 1.0, c.y), 6.5, moon_col);
+        ui.painter().circle_filled(Pos2::new(c.x + 2.6, c.y - 1.8), 5.3, card_white());
+        ui.painter().circle_filled(Pos2::new(c.x + 5.0, c.y - 4.8), 1.4, accent_blue());
+    } else {
+        // Bright sun with 8 rays
+        let sun_col = gold();
+        ui.painter().circle_filled(c, 4.6, sun_col);
+        for i in 0..8 {
+            let a = i as f32 * (std::f32::consts::TAU / 8.0);
+            let p1 = Pos2::new(c.x + a.cos() * 6.8, c.y + a.sin() * 6.8);
+            let p2 = Pos2::new(c.x + a.cos() * 9.2, c.y + a.sin() * 9.2);
+            ui.painter().line_segment([p1, p2], Stroke::new(1.6_f32, sun_col));
+        }
+    }
+    resp
+}
+
 fn nav_pill_button(ui: &mut egui::Ui, label: &str, icon: NavIcon, active: bool) -> egui::Response {
     let font_id = egui::FontId::proportional(14.0);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, TEXT_DARK);
-    let w = 22.0 + 6.0 + galley.size().x + 22.0;
-    let h = 34.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-    let bg = if active {
-        Color32::from_rgb(46, 36, 34)
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, text_dark());
+    let w = 24.0 + 8.0 + galley.size().x + 20.0;
+    let h = 36.0;
+    let (alloc, resp) = ui.allocate_exact_size(Vec2::new(w, h + 2.5), Sense::click());
+    let pressed = resp.is_pointer_button_down_on();
+    let base_rect = Rect::from_min_size(alloc.min, Vec2::new(w, h));
+    let face_rect = base_rect.translate(Vec2::new(0.0, if pressed { 2.0 } else { 0.0 }));
+
+    let g = gold();
+    let lip_col = if active {
+        Color32::from_rgb(
+            (g.r() as u16 * 2 / 3) as u8,
+            (g.g() as u16 * 2 / 3) as u8,
+            (g.b() as u16 * 2 / 3) as u8,
+        )
     } else if resp.hovered() {
-        Color32::from_rgb(35, 48, 70)
+        accent_blue()
     } else {
-        CARD_WHITE
+        border_subtle()
+    };
+    ui.painter().rect_filled(
+        base_rect.translate(Vec2::new(0.0, 2.5)),
+        CornerRadius::same(18),
+        lip_col,
+    );
+
+    let bg = if active {
+        card_white().blend(Color32::from_rgba_unmultiplied(
+            g.r(),
+            g.g(),
+            g.b(),
+            if is_dark() { 38 } else { 24 },
+        ))
+    } else if resp.hovered() {
+        if is_dark() {
+            Color32::from_rgb(35, 48, 70)
+        } else {
+            Color32::from_rgb(238, 244, 252)
+        }
+    } else {
+        card_white()
     };
     let stroke = if active {
-        Stroke::new(2.0_f32, GOLD)
+        Stroke::new(1.8_f32, g)
     } else if resp.hovered() {
-        Stroke::new(1.2_f32, ACCENT_BLUE)
+        Stroke::new(1.4_f32, accent_blue())
     } else {
-        Stroke::new(1.0_f32, BORDER_SUBTLE)
+        Stroke::new(1.1_f32, border_subtle())
     };
-    ui.painter().rect(rect, CornerRadius::same(17), bg, stroke, StrokeKind::Inside);
-    let icon_center = Pos2::new(rect.left() + 18.0, rect.center().y);
+    ui.painter().rect(face_rect, CornerRadius::same(18), bg, stroke, StrokeKind::Inside);
+    let icon_center = Pos2::new(face_rect.left() + 19.0, face_rect.center().y);
     draw_nav_icon(
         ui.painter(),
         icon_center,
         icon,
         if active {
-            GOLD
+            g
         } else if resp.hovered() {
-            ACCENT_BLUE
+            accent_blue()
         } else {
-            ACCENT_GREEN
+            accent_green()
         },
     );
     ui.painter().galley(
-        Pos2::new(rect.left() + 31.0, rect.center().y - galley.size().y / 2.0),
+        Pos2::new(face_rect.left() + 33.0, face_rect.center().y - galley.size().y / 2.0),
         galley,
-        TEXT_DARK,
+        text_dark(),
     );
     resp
 }
@@ -1569,8 +2286,8 @@ fn draw_nav_icon(p: &egui::Painter, c: Pos2, icon: NavIcon, color: Color32) {
             p.circle_filled(Pos2::new(c.x, c.y + 1.5), 6.0, color);
             p.add(egui::Shape::convex_polygon(ear_l, color, Stroke::NONE));
             p.add(egui::Shape::convex_polygon(ear_r, color, Stroke::NONE));
-            p.circle_filled(Pos2::new(c.x - 2.2, c.y + 1.0), 1.2, CARD_WHITE);
-            p.circle_filled(Pos2::new(c.x + 2.2, c.y + 1.0), 1.2, CARD_WHITE);
+            p.circle_filled(Pos2::new(c.x - 2.2, c.y + 1.0), 1.2, card_white());
+            p.circle_filled(Pos2::new(c.x + 2.2, c.y + 1.0), 1.2, card_white());
         }
         NavIcon::SparkPaw => {
             draw_paw_icon(p, Pos2::new(c.x - 1.0, c.y + 2.0), 5.6, color, None);
@@ -1598,21 +2315,68 @@ fn draw_nav_icon(p: &egui::Painter, c: Pos2, icon: NavIcon, color: Color32) {
 }
 
 fn pill_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
-    ui.add(
-        egui::Button::new(
-            egui::RichText::new(label)
-                .size(13.5)
-                .strong()
-                .color(TEXT_DARK),
+    let g = gold();
+    let txt_col = if active { g } else { text_dark() };
+    let font_id = egui::FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font_id, txt_col);
+    let pad_x = 14.0;
+    let w = galley.size().x + pad_x * 2.0;
+    let h = 30.0;
+    let (alloc, resp) = ui.allocate_exact_size(Vec2::new(w, h + 2.5), Sense::click());
+    let pressed = resp.is_pointer_button_down_on();
+    let base_rect = Rect::from_min_size(alloc.min, Vec2::new(w, h));
+    let face_rect = base_rect.translate(Vec2::new(0.0, if pressed { 2.0 } else { 0.0 }));
+
+    let lip_col = if active {
+        Color32::from_rgb(
+            (g.r() as u16 * 2 / 3) as u8,
+            (g.g() as u16 * 2 / 3) as u8,
+            (g.b() as u16 * 2 / 3) as u8,
         )
-        .fill(CARD_WHITE)
-        .stroke(if active {
-            Stroke::new(2.0_f32, GOLD)
+    } else if resp.hovered() {
+        accent_blue()
+    } else {
+        border_subtle()
+    };
+    ui.painter().rect_filled(
+        base_rect.translate(Vec2::new(0.0, 2.5)),
+        CornerRadius::same(15),
+        lip_col,
+    );
+
+    let fill = if active {
+        card_white().blend(Color32::from_rgba_unmultiplied(
+            g.r(),
+            g.g(),
+            g.b(),
+            if is_dark() { 42 } else { 26 },
+        ))
+    } else if resp.hovered() {
+        if is_dark() {
+            Color32::from_rgb(35, 48, 70)
         } else {
-            Stroke::new(1.0_f32, BORDER_SUBTLE)
-        })
-        .corner_radius(CornerRadius::same(16)),
-    )
+            Color32::from_rgb(238, 244, 252)
+        }
+    } else {
+        card_white()
+    };
+    let stroke = if active {
+        Stroke::new(1.5_f32, g)
+    } else if resp.hovered() {
+        Stroke::new(1.3_f32, accent_blue())
+    } else {
+        Stroke::new(1.0_f32, border_subtle())
+    };
+    ui.painter().rect(face_rect, CornerRadius::same(15), fill, stroke, StrokeKind::Inside);
+    ui.painter().galley(
+        Pos2::new(
+            face_rect.center().x - galley.size().x / 2.0,
+            face_rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        txt_col,
+    );
+    resp
 }
 
 fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
@@ -1622,7 +2386,7 @@ fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
         *on = !*on;
     }
     let bg = if *on {
-        ACCENT_GREEN
+        accent_green()
     } else {
         Color32::from_rgb(56, 72, 98)
     };
@@ -1637,7 +2401,7 @@ fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> bool {
     p.circle_filled(
         Pos2::new(knob_x, rect.center().y),
         4.5,
-        if *on { ACCENT_GREEN } else { BG_WARM },
+        if *on { accent_green() } else { bg_warm() },
     );
     resp.clicked()
 }
@@ -1648,9 +2412,9 @@ fn setting_toggle_row(ui: &mut egui::Ui, title: &str, sub: &str, val: &mut bool)
     ui.horizontal(|ui| {
         ui.allocate_ui(Vec2::new((avail - 58.0).max(80.0), 0.0), |ui| {
             ui.vertical(|ui| {
-                ui.label(egui::RichText::new(title).size(14.5).strong().color(TEXT_DARK));
+                ui.label(egui::RichText::new(title).size(14.5).strong().color(text_dark()));
                 ui.add(
-                    egui::Label::new(egui::RichText::new(sub).size(12.5).color(TEXT_MUTED)).wrap(),
+                    egui::Label::new(egui::RichText::new(sub).size(12.5).color(text_muted())).wrap(),
                 );
             });
         });
@@ -1676,9 +2440,9 @@ fn color_swatch_btn(ui: &mut egui::Ui, hex: &str, active: bool) -> egui::Respons
         9.0,
         col,
         if active {
-            Stroke::new(2.2_f32, GOLD)
+            Stroke::new(2.2_f32, gold())
         } else {
-            Stroke::new(1.0_f32, BORDER_SUBTLE)
+            Stroke::new(1.0_f32, border_subtle())
         },
     );
     resp
@@ -1702,7 +2466,7 @@ fn color_dot_picker(
             *target = Some(format!("{:02X}{:02X}{:02X}", srgb[0], srgb[1], srgb[2]));
             changed = true;
         }
-        ui.label(egui::RichText::new(label).size(10.5).color(TEXT_MUTED));
+        ui.label(egui::RichText::new(label).size(10.5).color(text_muted()));
     });
     changed
 }
@@ -1744,7 +2508,7 @@ fn draw_paw_icon(
 
 fn close_x_button(ui: &mut egui::Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-    let col = if resp.hovered() { TEXT_DARK } else { TEXT_MUTED };
+    let col = if resp.hovered() { text_dark() } else { text_muted() };
     let c = rect.center();
     let r = 5.5_f32;
     ui.painter().line_segment(

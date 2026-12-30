@@ -44,25 +44,29 @@ impl SystemCursor {
         Self { replaced: false }
     }
 
-    pub fn apply(&mut self, shape: CursorShape, scale: f64) {
-        if shape == CursorShape::Arrow {
+    pub fn apply(&mut self, shape: CursorShape, scale: f64, color: Option<[u8; 3]>) {
+        if shape == CursorShape::Arrow && color.is_none() {
             self.restore();
             return;
         }
+        let [cr, cg, cb] = color.unwrap_or([20, 20, 20]);
+        let lum = cr as f32 * 0.3 + cg as f32 * 0.59 + cb as f32 * 0.11;
+        let [or, og, ob] = if lum < 160.0 { [252u8, 252, 252] } else { [24u8, 24, 28] };
         unsafe {
             let size = match shape {
-                CursorShape::PawPrint => (24.0 * scale).round().max(24.0) as i32,
+                CursorShape::PawPrint | CursorShape::Arrow => (24.0 * scale).round().max(24.0) as i32,
                 _ => (16.0 * scale).round().max(16.0) as i32,
             };
             let stride = (size * 4) as usize;
             let mut color_bits = vec![0u8; stride * size as usize];
+            let mut hot = ((size / 2) as u32, (size / 2) as u32);
 
             match shape {
                 CursorShape::Dot => {
                     let cx = size as f32 / 2.0;
                     let cy = size as f32 / 2.0;
-                    let r_outer = 2.8 * scale as f32;
-                    let r_inner = 1.6 * scale as f32;
+                    let r_outer = 3.2 * scale as f32;
+                    let r_inner = 2.0 * scale as f32;
                     for y in 0..size {
                         for x in 0..size {
                             let dx = x as f32 + 0.5 - cx;
@@ -70,15 +74,15 @@ impl SystemCursor {
                             let d = (dx * dx + dy * dy).sqrt();
                             let idx = (y as usize * size as usize + x as usize) * 4;
                             if d <= r_inner {
-                                color_bits[idx] = 20;
-                                color_bits[idx + 1] = 20;
-                                color_bits[idx + 2] = 20;
-                                color_bits[idx + 3] = 230;
+                                color_bits[idx] = cb;
+                                color_bits[idx + 1] = cg;
+                                color_bits[idx + 2] = cr;
+                                color_bits[idx + 3] = 245;
                             } else if d <= r_outer {
-                                color_bits[idx] = 250;
-                                color_bits[idx + 1] = 250;
-                                color_bits[idx + 2] = 250;
-                                color_bits[idx + 3] = 220;
+                                color_bits[idx] = ob;
+                                color_bits[idx + 1] = og;
+                                color_bits[idx + 2] = or;
+                                color_bits[idx + 3] = 230;
                             }
                         }
                     }
@@ -103,20 +107,73 @@ impl SystemCursor {
                             }
                             let idx = (y as usize * size as usize + x as usize) * 4;
                             if d <= 0.3 * s {
-                                color_bits[idx] = 20;
-                                color_bits[idx + 1] = 20;
-                                color_bits[idx + 2] = 20;
+                                color_bits[idx] = cb;
+                                color_bits[idx + 1] = cg;
+                                color_bits[idx + 2] = cr;
                                 color_bits[idx + 3] = 245;
                             } else if d <= 1.6 * s {
-                                color_bits[idx] = 252;
-                                color_bits[idx + 1] = 252;
-                                color_bits[idx + 2] = 252;
+                                color_bits[idx] = ob;
+                                color_bits[idx + 1] = og;
+                                color_bits[idx + 2] = or;
                                 color_bits[idx + 3] = 235;
                             }
                         }
                     }
                 }
-                CursorShape::Hidden | CursorShape::Arrow => {}
+                CursorShape::Arrow => {
+                    let s = scale as f32;
+                    hot = ((1.5 * s).round() as u32, (1.5 * s).round() as u32);
+                    let pts = [
+                        (1.5 * s, 1.5 * s),
+                        (1.5 * s, 17.5 * s),
+                        (5.3 * s, 13.8 * s),
+                        (8.3 * s, 20.2 * s),
+                        (10.6 * s, 19.1 * s),
+                        (7.6 * s, 12.8 * s),
+                        (12.8 * s, 12.8 * s),
+                    ];
+                    for y in 0..size {
+                        for x in 0..size {
+                            let px = x as f32 + 0.5;
+                            let py = y as f32 + 0.5;
+                            let mut inside = false;
+                            let mut min_d2 = f32::MAX;
+                            for i in 0..pts.len() {
+                                let (ax, ay) = pts[i];
+                                let (bx, by) = pts[(i + 1) % pts.len()];
+                                if ((ay > py) != (by > py))
+                                    && (px < (bx - ax) * (py - ay) / (by - ay) + ax)
+                                {
+                                    inside = !inside;
+                                }
+                                let vx = bx - ax;
+                                let vy = by - ay;
+                                let len2 = vx * vx + vy * vy;
+                                let t = if len2 > 0.0 {
+                                    (((px - ax) * vx + (py - ay) * vy) / len2).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                let dx = px - (ax + t * vx);
+                                let dy = py - (ay + t * vy);
+                                min_d2 = min_d2.min(dx * dx + dy * dy);
+                            }
+                            let idx = (y as usize * size as usize + x as usize) * 4;
+                            if inside {
+                                color_bits[idx] = cb;
+                                color_bits[idx + 1] = cg;
+                                color_bits[idx + 2] = cr;
+                                color_bits[idx + 3] = 250;
+                            } else if min_d2 <= (1.35 * s) * (1.35 * s) {
+                                color_bits[idx] = ob;
+                                color_bits[idx + 1] = og;
+                                color_bits[idx + 2] = or;
+                                color_bits[idx + 3] = 240;
+                            }
+                        }
+                    }
+                }
+                CursorShape::Hidden => {}
             }
 
             let mask_len = ((size + 15) / 16 * 2 * size) as usize;
@@ -127,8 +184,8 @@ impl SystemCursor {
 
             let ii = ICONINFO {
                 fIcon: false.into(),
-                xHotspot: (size / 2) as u32,
-                yHotspot: (size / 2) as u32,
+                xHotspot: hot.0,
+                yHotspot: hot.1,
                 hbmMask: hbm_mask,
                 hbmColor: hbm_color,
             };
