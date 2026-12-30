@@ -83,13 +83,12 @@ import id.my.elkhair.pocketpaws.R
 import id.my.elkhair.pocketpaws.data.PetSettings
 import id.my.elkhair.pocketpaws.engine.NativePetBridge
 import id.my.elkhair.pocketpaws.ui.theme.DarkMintSoft
-import id.my.elkhair.pocketpaws.ui.theme.DarkStageBottom
-import id.my.elkhair.pocketpaws.ui.theme.DarkStageTop
 import id.my.elkhair.pocketpaws.ui.theme.HoneyGold
+import id.my.elkhair.pocketpaws.ui.theme.LocalStagePalette
 import id.my.elkhair.pocketpaws.ui.theme.MintActive
 import id.my.elkhair.pocketpaws.ui.theme.MintSoft
-import id.my.elkhair.pocketpaws.ui.theme.PeachStageBottom
-import id.my.elkhair.pocketpaws.ui.theme.PeachStageTop
+import id.my.elkhair.pocketpaws.ui.theme.STUDIO_THEMES
+import id.my.elkhair.pocketpaws.ui.theme.findStudioTheme
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,7 +127,8 @@ private val ACCESSORIES = listOf(
     "collar" to "⭕ Collar",
     "bow" to "🎀 Bow",
     "kopiah" to "🧢 Kopiah",
-    "cape" to "🦸 Cape"
+    "cape" to "🦸 Cape",
+    "glasses" to "👓 Glasses"
 )
 
 private val TOYS = listOf(
@@ -244,10 +244,12 @@ fun StudioScreen(
     onToggleSmartSounds: (Boolean) -> Unit,
     onChangeSoundVolume: (Float) -> Unit,
     onPreviewSoundVolume: (String, Float) -> Unit,
+    onPreviewSoundCue: (Int, String) -> Unit,
     onToggleBatteryReactions: (Boolean) -> Unit,
     onToggleShakeReaction: (Boolean) -> Unit,
     onToggleFullscreenAutoHide: (Boolean) -> Unit,
     onToggleNotifReaction: (Boolean) -> Unit,
+    onSelectStudioTheme: (String) -> Unit,
     onOpenPrivacyPolicy: () -> Unit
 ) {
     val isDark = isSystemInDarkTheme()
@@ -264,17 +266,26 @@ fun StudioScreen(
     var expandComfort by remember { mutableStateOf(false) }
 
     var tapCount by remember { mutableIntStateOf(0) }
+    var speechKind by remember { mutableIntStateOf(0) } // 1=tap, 2=pet, 3=dizzy
     var speechText by remember { mutableStateOf("") }
     val defaultHint = stringResource(R.string.preview_hint)
 
-    LaunchedEffect(tapCount) {
+    LaunchedEffect(tapCount, speechKind) {
         if (tapCount > 0) {
-            speechText = when (tapCount % 3) {
-                1 -> "Purr~ ♥"
-                2 -> "Meow! ✨"
-                else -> "Nyaa~ 🐾"
+            speechText = when (speechKind) {
+                2 -> when (tapCount % 3) {
+                    1 -> "Purrrr~ ♥"
+                    2 -> "Manja~ 🐾"
+                    else -> "Nyaa~ ♥"
+                }
+                3 -> if (tapCount % 2 == 0) "Wuuuh~ 💫" else "Pusing~ @_@"
+                else -> when (tapCount % 3) {
+                    1 -> "Purr~ ♥"
+                    2 -> "Meow! ✨"
+                    else -> "Nyaa~ 🐾"
+                }
             }
-            delay(1800L)
+            delay(if (speechKind == 3) 2600L else 1800L)
             speechText = ""
         }
     }
@@ -378,9 +389,9 @@ fun StudioScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
             ) {
+                val stageColors = LocalStagePalette.current
                 val stageBrush = Brush.verticalGradient(
-                    colors = if (isDark) listOf(DarkStageTop, DarkStageBottom)
-                    else listOf(PeachStageTop, PeachStageBottom)
+                    colors = listOf(stageColors.stageTop, stageColors.stageBottom)
                 )
 
                 Surface(
@@ -439,7 +450,21 @@ fun StudioScreen(
                                     power = settings.power,
                                     petSize = 1.12f,
                                     modifier = Modifier.fillMaxSize(),
-                                    onPetTapped = { tapCount += 1 }
+                                    onPetTapped = {
+                                        speechKind = 1
+                                        tapCount += 1
+                                    },
+                                    onPetStroked = {
+                                        speechKind = 2
+                                        tapCount += 1
+                                    },
+                                    onPetDoubleTapped = {
+                                        speechKind = 3
+                                        tapCount += 1
+                                    },
+                                    onSoundCue = { cue ->
+                                        onPreviewSoundCue(cue, curAnimal)
+                                    }
                                 )
                             }
 
@@ -775,12 +800,13 @@ fun StudioScreen(
                     }
                 }
 
-                // 5) UKURAN, SUARA & REAKSI HP
+                // 5) TEMA, UKURAN, SUARA & REAKSI HP
+                val activeThemeLabel = findStudioTheme(settings.studioTheme).label
                 val volPct = (settings.soundVolume * 100).roundToInt()
                 val comfortSummary = if (settings.smartSounds && volPct > 0) {
-                    "${(settings.petSize * 100).roundToInt()}% · 🔊 $volPct%"
+                    "$activeThemeLabel · ${(settings.petSize * 100).roundToInt()}% · 🔊 $volPct%"
                 } else {
-                    "${(settings.petSize * 100).roundToInt()}% · 🔇"
+                    "$activeThemeLabel · ${(settings.petSize * 100).roundToInt()}% · 🔇"
                 }
                 CollapsibleSectionCard(
                     emoji = "⚙️",
@@ -789,6 +815,73 @@ fun StudioScreen(
                     expanded = expandComfort,
                     onToggle = { expandComfort = !expandComfort }
                 ) {
+                    // Soft Studio Theme Picker
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "🎨 " + stringResource(R.string.pref_studio_theme),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            STUDIO_THEMES.forEach { theme ->
+                                val selected = settings.studioTheme == theme.id
+                                Surface(
+                                    onClick = { onSelectStudioTheme(theme.id) },
+                                    shape = CircleShape,
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    border = BorderStroke(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(theme.swatch, theme.swatchAccent)
+                                                    )
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                                    CircleShape
+                                                )
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            text = theme.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -965,7 +1058,7 @@ fun StudioScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "My Pocket Paws v${id.my.elkhair.pocketpaws.BuildConfig.VERSION_NAME}",
+                                text = "Pet Screen v${id.my.elkhair.pocketpaws.BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )

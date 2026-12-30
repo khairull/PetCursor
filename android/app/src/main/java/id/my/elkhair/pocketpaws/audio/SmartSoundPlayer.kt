@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
+import android.os.SystemClock
+import android.util.Log
 import id.my.elkhair.pocketpaws.R
 import id.my.elkhair.pocketpaws.engine.NativePetBridge
 import kotlin.math.pow
@@ -20,10 +22,16 @@ class SmartSoundPlayer(private val context: Context) {
         )
         .build()
 
+    @Volatile
+    private var lastSelfPlayMs: Long = 0L
+    @Volatile
+    private var lastStreamId: Int = 0
+
     private val tapId = soundPool.load(context, R.raw.tap, 1)
     private val purrId = soundPool.load(context, R.raw.purr, 1)
     private val fallId = soundPool.load(context, R.raw.fall, 1)
     private val rollId = soundPool.load(context, R.raw.roll, 1)
+    private val dizzyId = soundPool.load(context, R.raw.dizzy, 1)
     private val voiceCatId = soundPool.load(context, R.raw.cute_cat, 1)
     private val voiceDogId = soundPool.load(context, R.raw.cute_dog, 1)
     private val voiceFoxId = soundPool.load(context, R.raw.voice_fox, 1)
@@ -45,22 +53,30 @@ class SmartSoundPlayer(private val context: Context) {
         if (!enabled || baseGain <= 0f || cue == NativePetBridge.SOUND_NONE) return
         if (!shouldPlayNow()) return
 
-        val (sampleId, gain) = when (cue) {
-            NativePetBridge.SOUND_TAP -> tapId to baseGain
-            NativePetBridge.SOUND_PURR -> purrId to (baseGain * 0.65f)
-            NativePetBridge.SOUND_FALL -> fallId to baseGain
-            NativePetBridge.SOUND_ROLL -> rollId to baseGain
-            NativePetBridge.SOUND_MEOW -> voiceSampleFor(animal) to baseGain
+        val (sampleId, gain, interruptPrevious) = when (cue) {
+            NativePetBridge.SOUND_TAP -> Triple(tapId, baseGain, false)
+            NativePetBridge.SOUND_PURR -> Triple(purrId, baseGain * 0.85f, false)
+            NativePetBridge.SOUND_FALL -> Triple(fallId, baseGain, true)
+            NativePetBridge.SOUND_ROLL -> Triple(rollId, baseGain, true)
+            NativePetBridge.SOUND_DIZZY -> Triple(dizzyId, baseGain, true)
+            NativePetBridge.SOUND_MEOW -> Triple(voiceSampleFor(animal), baseGain, true)
             else -> return
         }
-        soundPool.play(sampleId, gain, gain, 1, 0, 1.0f)
+        if (interruptPrevious && lastStreamId != 0) {
+            soundPool.stop(lastStreamId)
+        }
+        lastSelfPlayMs = SystemClock.elapsedRealtime()
+        lastStreamId = soundPool.play(sampleId, gain, gain, 1, 0, 1.0f)
+        Log.i("PetScreenAudio", "playCue cue=$cue animal=$animal gain=$gain stream=$lastStreamId")
     }
 
     fun playPreview(animal: String, volume: Float) {
         val gain = perceptualGain(volume)
         if (gain <= 0f) return
         if (audioManager.mode != AudioManager.MODE_NORMAL) return
-        soundPool.play(voiceSampleFor(animal), gain, gain, 1, 0, 1.0f)
+        if (lastStreamId != 0) soundPool.stop(lastStreamId)
+        lastSelfPlayMs = SystemClock.elapsedRealtime()
+        lastStreamId = soundPool.play(voiceSampleFor(animal), gain, gain, 1, 0, 1.0f)
     }
 
     private fun voiceSampleFor(animal: String): Int = when (animal) {
@@ -72,12 +88,24 @@ class SmartSoundPlayer(private val context: Context) {
     }
 
     private fun shouldPlayNow(): Boolean {
-        // Respect Silent/Vibrate mode
-        if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) return false
         // Never interrupt phone calls or VoIP
-        if (audioManager.mode != AudioManager.MODE_NORMAL) return false
-        // Stay quiet when user is watching videos or listening to music
-        if (audioManager.isMusicActive) return false
+        if (audioManager.mode != AudioManager.MODE_NORMAL) {
+            Log.i("PetScreenAudio", "muted: audioMode=${audioManager.mode}")
+            return false
+        }
+        // Respect Media volume (USAGE_GAME uses STREAM_MUSIC; never block just because
+        // ringtone/notifications are on Silent/Vibrate on phones or Wi-Fi tablets!)
+        if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0) {
+            Log.i("PetScreenAudio", "muted: media volume is 0")
+            return false
+        }
+        // Stay quiet when ANOTHER app is playing music/video,
+        // but NEVER self-mute because our own SoundPool just played purr/tap!
+        val ownSoundRecentlyPlayed = (SystemClock.elapsedRealtime() - lastSelfPlayMs) < 2800L
+        if (audioManager.isMusicActive && !ownSoundRecentlyPlayed) {
+            Log.i("PetScreenAudio", "muted: external media active")
+            return false
+        }
         return true
     }
 

@@ -1,8 +1,8 @@
-# My Pocket Paws — Roadmap
+# Pet Screen — Roadmap
 
-**App Name:** My Pocket Paws  
-**Package ID:** `id.my.elkhair.pocketpaws`  
-**Target:** Google Play Store (`minSdk 26`, `targetSdk 35`, 64-bit + 16 KB page alignment)
+**App Name:** Pet Screen  
+**Package ID:** `id.my.elkhair.petscreen`  
+**Target:** Google Play Store (`minSdk 26`, `targetSdk 36`, 64-bit + 16 KB page alignment)
 
 ---
 
@@ -19,8 +19,8 @@
 - [x] Zero-permission device reactions: low battery (<20% sleepy), charging (energetic), full battery (happy)
 - [x] Smart audio manager (auto-mute on silent/vibrate, phone call, or active media playback)
 - [x] Cozy Pet-themed Studio UI (Compose Material 3): live `wgpu` preview, animals (Cat, Dog, Fox, Bear, Bunny), colors/patterns, accessories, pet size, language (ID/EN), Tuxedo Cat adaptive icon
-- [x] Quick Settings Tile (1-tap Show/Hide) + minimal notification (`My Pocket Paws aktif`)
-- [x] Play Store release bundle (`.aab`), keystore, store graphics, Play Console guides, landing page (`pocketpaws.elkhair.my.id`), and Privacy Policy (`elkhair.my.id/kebijakan-privasi/#pocketpaws`)
+- [x] Quick Settings Tile (1-tap Show/Hide) + minimal notification (`Pet Screen aktif`)
+- [x] Play Store release bundle (`.aab`), keystore, store graphics, Play Console guides, landing page (`petscreen.elkhair.my.id`), and Privacy Policy (`elkhair.my.id/kebijakan-privasi/#petscreen`)
 
 ---
 

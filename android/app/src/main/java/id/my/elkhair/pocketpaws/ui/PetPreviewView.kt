@@ -4,12 +4,15 @@ import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -17,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import id.my.elkhair.pocketpaws.engine.NativePetBridge
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 @Composable
@@ -27,12 +31,23 @@ fun PetPreviewView(
     power: String,
     petSize: Float,
     modifier: Modifier = Modifier,
-    onPetTapped: () -> Unit = {}
+    onPetTapped: () -> Unit = {},
+    onPetStroked: () -> Unit = {},
+    onPetDoubleTapped: () -> Unit = {},
+    onSoundCue: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val nativeReady = remember { NativePetBridge.ensureLoaded() }
     val holder = remember { PreviewController() }
+    val currentOnTapped by rememberUpdatedState(onPetTapped)
+    val currentOnStroked by rememberUpdatedState(onPetStroked)
+    val currentOnDoubleTapped by rememberUpdatedState(onPetDoubleTapped)
+    val currentOnSoundCue by rememberUpdatedState(onSoundCue)
+
+    LaunchedEffect(Unit) {
+        holder.onSoundCue = { cue -> currentOnSoundCue(cue) }
+    }
 
     LaunchedEffect(styleId, customStyleJson, toy, power, petSize, nativeReady) {
         if (nativeReady) {
@@ -62,9 +77,63 @@ fun PetPreviewView(
         factory = {
             TextureView(context).apply {
                 isOpaque = false
-                setOnClickListener {
-                    holder.onTap()
-                    onPetTapped()
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                var prevX = 0f
+                var prevY = 0f
+                var rubDist = 0f
+                var isPetting = false
+                var lastTapUpMs = 0L
+
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            prevX = event.x
+                            prevY = event.y
+                            rubDist = 0f
+                            isPetting = false
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val step = hypot(
+                                (event.x - prevX).toDouble(),
+                                (event.y - prevY).toDouble()
+                            ).toFloat()
+                            prevX = event.x
+                            prevY = event.y
+                            rubDist += step
+                            if (!isPetting && rubDist >= 14f * density) {
+                                isPetting = true
+                                rubDist = 0f
+                                holder.onPetStroke()
+                                currentOnStroked()
+                            } else if (isPetting && rubDist >= 18f * density) {
+                                rubDist = 0f
+                                holder.onPetStroke()
+                                currentOnStroked()
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                            val wasPetting = isPetting
+                            isPetting = false
+                            if (!wasPetting && event.actionMasked == MotionEvent.ACTION_UP) {
+                                val nowUp = SystemClock.uptimeMillis()
+                                if (nowUp - lastTapUpMs <= 480L) {
+                                    lastTapUpMs = 0L
+                                    holder.onDoubleTap()
+                                    currentOnDoubleTapped()
+                                } else {
+                                    lastTapUpMs = nowUp
+                                    holder.onTap()
+                                    currentOnTapped()
+                                }
+                            }
+                            true
+                        }
+                        else -> false
+                    }
                 }
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
@@ -111,6 +180,8 @@ private class PreviewController {
     private var surfaceAttached = false
     @Volatile
     private var resumed = true
+    @Volatile
+    var onSoundCue: (Int) -> Unit = {}
 
     private val tick = object : Runnable {
         override fun run() {
@@ -118,7 +189,13 @@ private class PreviewController {
             val now = SystemClock.elapsedRealtimeNanos()
             val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
             lastNanos = now
-            NativePetBridge.nativeStepAndRender(engineHandle, dt)
+            val out = NativePetBridge.nativeStepAndRender(engineHandle, dt)
+            if (out.size >= 6) {
+                val cue = out[5].roundToInt()
+                if (cue != NativePetBridge.SOUND_NONE) {
+                    onSoundCue(cue)
+                }
+            }
             workerHandler.postDelayed(this, 24L)
         }
     }
@@ -207,6 +284,22 @@ private class PreviewController {
         workerHandler.post {
             if (engineHandle != 0L) {
                 NativePetBridge.nativeOnTap(engineHandle)
+            }
+        }
+    }
+
+    fun onPetStroke() {
+        workerHandler.post {
+            if (engineHandle != 0L) {
+                NativePetBridge.nativeOnPetStroke(engineHandle)
+            }
+        }
+    }
+
+    fun onDoubleTap() {
+        workerHandler.post {
+            if (engineHandle != 0L) {
+                NativePetBridge.nativeOnDoubleTap(engineHandle)
             }
         }
     }

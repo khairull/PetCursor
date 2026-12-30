@@ -1,11 +1,11 @@
 <resources>
-    <string name="app_name">My Pocket Paws</string>
-    <string name="tile_label">Pocket Paws</string>
-    <string name="notif_channel_name">Teman Layar Pocket Paws</string>
+    <string name="app_name">Pet Screen</string>
+    <string name="tile_label">Pet Screen</string>
+    <string name="notif_channel_name">Teman Layar Pet Screen</string>
     <string name="notif_channel_desc">Menjaga teman peliharaan layar tetap aktif.</string>
-    <string name="notif_title">My Pocket Paws aktif</string>
+    <string name="notif_title">Pet Screen aktif</string>
 
-    <string name="notif_listener_label">My Pocket Paws (Reaksi Notifikasi Opsional)</string>
+    <string name="notif_listener_label">Pet Screen (Reaksi Notifikasi Opsional)</string>
     <string name="studio_subtitle">Teman lucu di layarmu</string>
     <string name="status_active">Aktif</string>
     <string name="status_resting">Istirahat</string>
@@ -14,7 +14,7 @@
     <string name="tab_settings">Pengaturan</string>
 
     <string name="permission_title">Izin Tampil di Atas Aplikasi</string>
-    <string name="permission_disclosure">My Pocket Paws butuh izin \"Tampil di atas aplikasi lain\" semata-mata agar pet bisa muncul di layar. Sentuhan lain tetap tembus normal dan pet menghindari keyboard. Nol data dikumpulkan.</string>
+    <string name="permission_disclosure">Pet Screen butuh izin \"Tampil di atas aplikasi lain\" semata-mata agar pet bisa muncul di layar. Sentuhan lain tetap tembus normal dan pet menghindari keyboard. Nol data dikumpulkan.</string>
     <string name="permission_grant_btn">Izinkan Overlay</string>
 
     <string name="start_pet">Panggil ke Layar</string>
@@ -23,7 +23,7 @@
     <string name="show_pet">Tampilkan</string>
     <string name="laser_play_btn">Main Laser</string>
     <string name="laser_exit_pill">🎯 Mode Laser · Ketuk di sini untuk selesai</string>
-    <string name="laser_tip">Tips: Ketuk 2× pada pet di layar mana saja untuk membuka Mode Laser dan ajak main kejar titik merah tepat di ujung jarimu!</string>
+    <string name="laser_tip">Tips: Geser untuk pindah/lempar pet (kena tepi layar jadi pusing &amp; marah!), usap bolak-balik untuk elus, ketuk 2× biar pusing, atau tahan diam (~1 dtk) untuk Mode Laser!</string>
 
     <string name="section_character">Koleksi Teman</string>
     <string name="section_customize">Kustomisasi Gaya</string>
@@ -39,7 +39,7 @@
     <string name="customize_power">Efek Kekuatan</string>
     <string name="section_toys_powers">Mainan &amp; Efek Kekuatan</string>
     <string name="section_motion_kb">Gaya Gerak &amp; Keyboard</string>
-    <string name="section_comfort_all">Ukuran, Suara &amp; Reaksi HP</string>
+    <string name="section_comfort_all">Tema, Ukuran, Suara &amp; Reaksi HP</string>
     <string name="custom_photo_card">Pakai Foto Sendiri</string>
     <string name="custom_photo_desc">Ubah foto galeri (misal foto kucing aslimu) jadi stiker pet di layar</string>
     <string name="custom_photo_pick">Pilih Foto dari Galeri</string>
@@ -58,8 +58,9 @@
 
     <string name="section_preferences">Kenyamanan &amp; Perawatan</string>
     <string name="pref_size">Ukuran Pet</string>
+    <string name="pref_studio_theme">Tema Warna Soft</string>
     <string name="pref_sound_title">Suara Pintar</string>
-    <string name="pref_sound_desc">Otomatis diam saat Senyap, telepon, atau media</string>
+    <string name="pref_sound_desc">Ikut volume Media · otomatis diam saat telepon atau video/musik</string>
     <string name="pref_sound_volume">Volume Suara Pet</string>
     <string name="pref_battery_title">Mood Baterai &amp; Charger</string>
     <string name="pref_battery_desc">Ngantuk di bawah 20% · semangat saat dicas</string>
@@ -70,7 +71,7 @@
     <string name="pref_notif_title">Reaksi Notifikasi (Opsional)</string>
     <string name="pref_notif_desc">Pet nengok saat ada notif masuk (lokal, tidak membaca isi pesan)</string>
     <string name="pref_notif_grant">Aktifkan Akses Notifikasi</string>
-    <string name="preview_hint">Ketuk aku untuk elus!</string>
+    <string name="preview_hint">Elus aku atau ketuk 2×!</string>
     <string name="about_footer">Gratis &amp; offline · Tanpa iklan · Tanpa pelacakan data</string>
     <string name="privacy_policy_btn">Kebijakan Privasi</string>
 </resources>

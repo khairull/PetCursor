@@ -27,7 +27,8 @@ data class PetSettings(
     val power: String = "none",
     val shakeReaction: Boolean = true,
     val fullscreenAutoHide: Boolean = true,
-    val notifReaction: Boolean = false
+    val notifReaction: Boolean = false,
+    val studioTheme: String = "peach"
 )
 
 class PetPreferences(private val context: Context) {
@@ -46,6 +47,7 @@ class PetPreferences(private val context: Context) {
         val SHAKE_REACTION = booleanPreferencesKey("shake_reaction")
         val FULLSCREEN_AUTO_HIDE = booleanPreferencesKey("fullscreen_auto_hide")
         val NOTIF_REACTION = booleanPreferencesKey("notif_reaction")
+        val STUDIO_THEME = stringPreferencesKey("studio_theme")
     }
 
     val settingsFlow: Flow<PetSettings> = context.dataStore.data.map { prefs ->
@@ -63,7 +65,8 @@ class PetPreferences(private val context: Context) {
             power = prefs[Keys.POWER] ?: "none",
             shakeReaction = prefs[Keys.SHAKE_REACTION] ?: true,
             fullscreenAutoHide = prefs[Keys.FULLSCREEN_AUTO_HIDE] ?: true,
-            notifReaction = prefs[Keys.NOTIF_REACTION] ?: false
+            notifReaction = prefs[Keys.NOTIF_REACTION] ?: false,
+            studioTheme = prefs[Keys.STUDIO_THEME] ?: "peach"
         )
     }
 
@@ -124,5 +127,9 @@ class PetPreferences(private val context: Context) {
 
     suspend fun setNotifReaction(enabled: Boolean) {
         context.dataStore.edit { it[Keys.NOTIF_REACTION] = enabled }
+    }
+
+    suspend fun setStudioTheme(themeId: String) {
+        context.dataStore.edit { it[Keys.STUDIO_THEME] = themeId }
     }
 }

@@ -29,6 +29,7 @@ pub enum SoundCue {
     Fall = 3,
     Meow = 4,
     Roll = 5,
+    Dizzy = 6,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +94,8 @@ pub struct MobilePetEngine {
     /// Touch drag & gentle toss physics
     dragging: bool,
     tossing: bool,
+    toss_hit_edge: bool,
+    angry_after_dizzy: bool,
     vx_dp: f32,
     vy_dp: f32,
     toss_timer: f32,
@@ -118,6 +121,10 @@ pub struct MobilePetEngine {
 
     /// Pending one-shot sound cue for this frame
     pending_cue: SoundCue,
+
+    /// Petting (elus) sound pacing
+    pet_sound_cooldown: f32,
+    pet_stroke_count: u32,
 
     /// Preview mode (used in Studio live preview; disables screen roaming)
     pub preview_mode: bool,
@@ -169,6 +176,8 @@ impl MobilePetEngine {
             outside_touch_cooldown: 0.0,
             dragging: false,
             tossing: false,
+            toss_hit_edge: false,
+            angry_after_dizzy: false,
             vx_dp: 0.0,
             vy_dp: 0.0,
             toss_timer: 0.0,
@@ -186,6 +195,8 @@ impl MobilePetEngine {
             prev_pos_x_dp: start_x,
             prev_pos_y_dp: start_y,
             pending_cue: SoundCue::None,
+            pet_sound_cooldown: 0.0,
+            pet_stroke_count: 0,
             preview_mode: false,
         }
     }
@@ -472,7 +483,7 @@ impl MobilePetEngine {
         if self.anim.act == Act::Sleep {
             self.anim.play(Act::Wake, true);
             self.pending_cue = SoundCue::Tap;
-        } else if self.anim.act == Act::Purr {
+        } else if self.anim.act == Act::Purr || self.anim.act == Act::Pet {
             self.anim.play(Act::Meow, true);
             self.pending_cue = SoundCue::Meow;
         } else {
@@ -481,10 +492,62 @@ impl MobilePetEngine {
         }
     }
 
+    /// Triggered when the owner gently strokes/pets (mengelus) the pet:
+    /// blissful happy-eye nuzzle + paw kneading + alternating purr & affectionate meow.
+    pub fn on_pet_stroke(&mut self) {
+        self.idle_time = 0.0;
+        self.no_tap_secs = 0.0;
+        self.moving = false;
+        self.excited_run = false;
+        self.tossing = false;
+        self.laser_chase = false;
+        self.shake_timer = 0.0;
+
+        if self.anim.act != Act::Pet {
+            self.anim.play(Act::Pet, true);
+        } else if self.anim.t > 0.35 {
+            // Keep blissfully nuzzling smoothly as long as strokes keep coming
+            self.anim.t = 0.2;
+        }
+
+        if self.pet_sound_cooldown <= 0.0 {
+            self.pet_stroke_count = self.pet_stroke_count.wrapping_add(1);
+            // Affectionate kitten meow on first stroke, then warm purr/meow alternation
+            self.pending_cue = if self.pet_stroke_count % 2 == 1 {
+                SoundCue::Meow
+            } else {
+                SoundCue::Purr
+            };
+            self.pet_sound_cooldown = 1.35;
+        }
+    }
+
+    /// Triggered on double-tap directly on the pet:
+    /// comical dizzy wobble with spinning spiral eyes, forehead stars, and funny sound.
+    pub fn on_double_tap(&mut self) {
+        self.idle_time = 0.0;
+        self.no_tap_secs = 0.0;
+        self.moving = false;
+        self.excited_run = false;
+        self.tossing = false;
+        self.laser_chase = false;
+        self.shake_timer = 0.0;
+        self.anim.play(Act::Dizzy, true);
+        self.pending_cue = SoundCue::Dizzy;
+        if self.active_power != Power::None {
+            self.power_burst_pending = true;
+        }
+    }
+
     pub fn on_drag_start(&mut self, x_dp: f32, y_dp: f32) {
         self.dragging = true;
         self.tossing = false;
+        self.toss_hit_edge = false;
+        self.angry_after_dizzy = false;
         self.moving = false;
+        self.excited_run = false;
+        self.laser_chase = false;
+        self.shake_timer = 0.0;
         self.idle_time = 0.0;
         self.no_tap_secs = 0.0;
         self.vx_dp = 0.0;
@@ -519,8 +582,9 @@ impl MobilePetEngine {
         self.dragging = false;
         self.idle_time = 0.0;
         let speed = (self.vx_dp * self.vx_dp + self.vy_dp * self.vy_dp).sqrt();
-        if speed > 220.0 {
+        if speed > 180.0 {
             self.tossing = true;
+            self.toss_hit_edge = false;
             self.toss_timer = 0.0;
         } else {
             self.anim.play(Act::Sit, true);
@@ -615,6 +679,9 @@ impl MobilePetEngine {
         let mut sound = std::mem::replace(&mut self.pending_cue, SoundCue::None);
         if self.outside_touch_cooldown > 0.0 {
             self.outside_touch_cooldown = (self.outside_touch_cooldown - dt).max(0.0);
+        }
+        if self.pet_sound_cooldown > 0.0 {
+            self.pet_sound_cooldown = (self.pet_sound_cooldown - dt).max(0.0);
         }
         if !self.dragging {
             self.no_tap_secs += dt;
@@ -716,7 +783,7 @@ impl MobilePetEngine {
             // Stay calmly above keyboard toolbar: 0-2s sit -> 2-5s play -> >=5s sleep
             let busy_one_shot = matches!(
                 self.anim.act,
-                Act::Purr | Act::Meow | Act::Stretch | Act::Wake | Act::BothPaws
+                Act::Purr | Act::Pet | Act::Dizzy | Act::Angry | Act::Meow | Act::Stretch | Act::Wake | Act::BothPaws
             ) && !self.anim.finished();
             if !busy_one_shot {
                 self.wanted_heading = -1.25;
@@ -740,24 +807,40 @@ impl MobilePetEngine {
             let mx = self.margin_x_dp();
             if self.pos_x_dp < mx {
                 self.pos_x_dp = mx;
-                self.vx_dp = self.vx_dp.abs() * 0.5;
+                self.vx_dp = self.vx_dp.abs() * 0.45;
+                self.toss_hit_edge = true;
             } else if self.pos_x_dp > self.screen_w_dp - mx {
                 self.pos_x_dp = self.screen_w_dp - mx;
-                self.vx_dp = -self.vx_dp.abs() * 0.5;
+                self.vx_dp = -self.vx_dp.abs() * 0.45;
+                self.toss_hit_edge = true;
             }
             if self.pos_y_dp < safe_top {
                 self.pos_y_dp = safe_top;
-                self.vy_dp = self.vy_dp.abs() * 0.5;
+                self.vy_dp = self.vy_dp.abs() * 0.45;
+                self.toss_hit_edge = true;
             } else if self.pos_y_dp > safe_bottom {
                 self.pos_y_dp = safe_bottom;
-                self.vy_dp = -self.vy_dp.abs() * 0.5;
+                self.vy_dp = -self.vy_dp.abs() * 0.45;
+                self.toss_hit_edge = true;
             }
 
             let speed = (self.vx_dp * self.vx_dp + self.vy_dp * self.vy_dp).sqrt();
-            if speed < 35.0 || self.toss_timer > 1.1 {
+            if speed < 35.0 || self.toss_timer > 1.1 || (self.toss_hit_edge && self.toss_timer > 0.22) {
+                let hit_wall = self.toss_hit_edge;
                 self.tossing = false;
+                self.toss_hit_edge = false;
                 self.idle_time = 0.0;
-                if self.toss_timer > 0.25 {
+                self.no_tap_secs = 0.0;
+                if hit_wall {
+                    // Bonked into the screen edge! Go dizzy first, then puff up angry!
+                    self.angry_after_dizzy = true;
+                    self.anim.play(Act::Dizzy, true);
+                    self.anim.t = 0.9; // ~1.9s dizzy before snapping into cute angry pout
+                    sound = SoundCue::Dizzy;
+                    if self.active_power != Power::None {
+                        self.power_burst_pending = true;
+                    }
+                } else if self.toss_timer > 0.25 {
                     self.anim.play(Act::Fall, true);
                     sound = SoundCue::Fall;
                 } else {
@@ -765,10 +848,22 @@ impl MobilePetEngine {
                 }
             }
         } else {
+            // Transition smoothly from wall-bonk Dizzy -> cute Angry scolding!
+            if self.anim.act == Act::Dizzy && self.anim.finished() && self.angry_after_dizzy {
+                self.angry_after_dizzy = false;
+                self.idle_time = 0.0;
+                self.no_tap_secs = 0.0;
+                self.anim.play(Act::Angry, true);
+                sound = SoundCue::Meow;
+                if self.active_power != Power::None {
+                    self.power_burst_pending = true;
+                }
+            }
+
             let busy_one_shot = !self.laser_chase
                 && matches!(
                     self.anim.act,
-                    Act::Purr | Act::Meow | Act::Fall | Act::Stretch | Act::Wake | Act::BothPaws
+                    Act::Purr | Act::Pet | Act::Dizzy | Act::Angry | Act::Meow | Act::Fall | Act::Stretch | Act::Wake | Act::BothPaws
                 )
                 && !self.anim.finished();
 
@@ -955,7 +1050,7 @@ impl MobilePetEngine {
                 SoundCue::Purr => Some(Act::Purr),
                 SoundCue::Meow => Some(Act::Meow),
                 SoundCue::Roll => Some(Act::Roll),
-                SoundCue::Tap => Some(Act::BothPaws),
+                SoundCue::Tap | SoundCue::Dizzy => Some(Act::BothPaws),
                 SoundCue::None => None,
             }
         };
@@ -964,6 +1059,8 @@ impl MobilePetEngine {
 
         let roll_deg = if self.anim.act == Act::Roll {
             self.anim.roll_angle.to_degrees()
+        } else if self.anim.act == Act::Dizzy {
+            (self.anim.time * 6.5).sin() * 8.5
         } else if self.moving {
             (self.anim.time * 12.0).sin() * 6.5
         } else {
@@ -1046,12 +1143,17 @@ impl MobilePetEngine {
         } else {
             None
         };
+        let spinner = if self.anim.act == Act::Dizzy {
+            (self.anim.time * 1.45).fract()
+        } else {
+            -1.0
+        };
         Rig::build_with_toy(
             self.anim.pose,
             &self.style,
             self.anim.heading,
             self.anim.eyes(),
-            -1.0,
+            spinner,
             self.anim.time,
             shadow,
             toy,
@@ -1262,5 +1364,68 @@ mod tests {
         assert!(!engine.moving);
         assert!((engine.pos_x_dp - start_x).abs() < 1.0);
         assert!((engine.pos_y_dp - expected_y).abs() < 2.0);
+    }
+
+    #[test]
+    fn petting_strokes_trigger_happy_pet_act_and_alternating_sounds() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        engine.on_pet_stroke();
+        let out1 = engine.step(0.05);
+        assert_eq!(engine.anim.act, Act::Pet);
+        assert_eq!(engine.anim.eyes(), cat_core::EyeMode::Happy);
+        assert_eq!(out1.sound_cue, SoundCue::Meow);
+
+        // Advance past sound cooldown and stroke again -> warm purr
+        for _ in 0..30 {
+            engine.step(0.05);
+        }
+        engine.on_pet_stroke();
+        let out2 = engine.step(0.05);
+        assert_eq!(engine.anim.act, Act::Pet);
+        assert_eq!(out2.sound_cue, SoundCue::Purr);
+    }
+
+    #[test]
+    fn double_tap_triggers_dizzy_act_spiral_eyes_and_funny_sound() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        engine.on_double_tap();
+        let out = engine.step(0.05);
+        assert_eq!(engine.anim.act, Act::Dizzy);
+        assert_eq!(engine.anim.eyes(), cat_core::EyeMode::Dizzy);
+        assert_eq!(out.sound_cue, SoundCue::Dizzy);
+        assert!(out.rig.u.p2.y >= 0.0, "dizzy forehead spinner should be active");
+    }
+
+    #[test]
+    fn toss_into_screen_edge_triggers_dizzy_then_angry() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        engine.on_drag_start(120.0, 400.0);
+        engine.on_drag_move(60.0, 400.0, 0.05); // strong leftward flick (-1200 dp/s)
+        engine.on_drag_end();
+        assert!(engine.tossing);
+
+        // Step until pet slams into the left screen edge and becomes Dizzy
+        let mut saw_dizzy = false;
+        for _ in 0..30 {
+            let out = engine.step(0.03);
+            if engine.anim.act == Act::Dizzy {
+                saw_dizzy = true;
+                assert_eq!(out.sound_cue, SoundCue::Dizzy);
+                break;
+            }
+        }
+        assert!(saw_dizzy, "tossing pet into screen edge should trigger Dizzy");
+
+        // Advance through Dizzy duration -> must transition to cute Angry!
+        let mut saw_angry = false;
+        for _ in 0..60 {
+            engine.step(0.05);
+            if engine.anim.act == Act::Angry {
+                saw_angry = true;
+                assert_eq!(engine.anim.eyes(), cat_core::EyeMode::Angry);
+                break;
+            }
+        }
+        assert!(saw_angry, "pet should become Angry right after wall-bonk Dizzy");
     }
 }

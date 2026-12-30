@@ -13,3 +13,9 @@
 *.so
 *.pdb
 *.log
+*.jks
+*.keystore
+/keystore/
+/docs/playstore/*.mp4
+/docs/playstore/screenshots/03_pet_homescreen.png
+/docs/playstore/screenshots/04_pet_laser_mode.png

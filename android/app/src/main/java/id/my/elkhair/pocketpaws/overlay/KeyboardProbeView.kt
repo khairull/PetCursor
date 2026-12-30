@@ -79,6 +79,8 @@ class KeyboardProbeView(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            // Must be 0f so Android 12+ InputDispatcher never treats this 1px probe as an obscuring overlay
+            alpha = 0f
             @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
+import android.hardware.input.InputManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -28,7 +29,6 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
-import android.widget.FrameLayout
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import id.my.elkhair.pocketpaws.MainActivity
@@ -54,12 +54,12 @@ import kotlin.math.roundToInt
 class PetOverlayService : Service() {
 
     companion object {
-        const val ACTION_START = "id.my.elkhair.pocketpaws.ACTION_START"
-        const val ACTION_TOGGLE_HIDE = "id.my.elkhair.pocketpaws.ACTION_TOGGLE_HIDE"
-        const val ACTION_TOGGLE_LASER = "id.my.elkhair.pocketpaws.ACTION_TOGGLE_LASER"
-        const val ACTION_STOP = "id.my.elkhair.pocketpaws.ACTION_STOP"
+        const val ACTION_START = "id.my.elkhair.petscreen.ACTION_START"
+        const val ACTION_TOGGLE_HIDE = "id.my.elkhair.petscreen.ACTION_TOGGLE_HIDE"
+        const val ACTION_TOGGLE_LASER = "id.my.elkhair.petscreen.ACTION_TOGGLE_LASER"
+        const val ACTION_STOP = "id.my.elkhair.petscreen.ACTION_STOP"
 
-        private const val CHANNEL_ID = "pocket_paws_overlay"
+        private const val CHANNEL_ID = "pet_screen_overlay"
         private const val NOTIFICATION_ID = 1001
 
         private val _isRunning = MutableStateFlow(false)
@@ -119,12 +119,16 @@ class PetOverlayService : Service() {
     private var engineHandle: Long = 0L
     private var attachedSurface: Surface? = null
 
-    // Visual overlay: full-screen click-through container hosting a compact GPU-translated TextureView
-    // -> ZERO WindowManager.updateViewLayout() Binder IPC per frame!
-    private var visualContainer: FrameLayout? = null
+    // Compact pet-sized overlay TextureView (NEVER MATCH_PARENT so apps like GitHub/Settings
+    // are never marked obscured or blocked by Android 12+ BLOCK_UNTRUSTED_TOUCHES!)
     private var textureView: TextureView? = null
+    private var textureViewParams: WindowManager.LayoutParams? = null
+    private var maxSafeOverlayAlpha: Float = 1.0f
+    private var lastWinX = Int.MIN_VALUE
+    private var lastWinY = Int.MIN_VALUE
     private var lastCanvasW = -1
     private var lastCanvasH = -1
+    private var lastAppliedAlpha = -1f
 
     private var shakeDetector: ShakeDetector? = null
     @Volatile
@@ -149,12 +153,27 @@ class PetOverlayService : Service() {
     private var lastSubmittedVSyncNs = 0L
     private var lastSimNanos = 0L
 
-    // Touch gesture tracking
+    // Touch gesture tracking (stroke/petting vs drag vs double-tap dizzy vs long-press laser)
     private var downRawX = 0f
     private var downRawY = 0f
+    private var prevRawX = 0f
+    private var prevRawY = 0f
     private var lastTouchTimeMs = 0L
     private var lastTapUpMs = 0L
+    private var rubDistancePx = 0f
+    private var lastDirX = 0f
+    private var lastDirY = 0f
+    private var rubReversals = 0
     private var isDragging = false
+    private var isPetting = false
+    private var longPressTriggered = false
+
+    private val longPressRunnable = Runnable {
+        if (!isDragging && !isPetting) {
+            longPressTriggered = true
+            if (laserOverlay != null) stopLaserMode() else startLaserMode()
+        }
+    }
 
     private val choreographerCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -318,6 +337,7 @@ class PetOverlayService : Service() {
     override fun onDestroy() {
         _isRunning.value = false
         screenOn = false
+        mainHandler.removeCallbacks(longPressRunnable)
         Choreographer.getInstance().removeFrameCallback(choreographerCallback)
 
         runCatching { unregisterReceiver(systemReceiver) }
@@ -333,9 +353,9 @@ class PetOverlayService : Service() {
         touchHitboxView?.let { runCatching { windowManager.removeView(it) } }
         touchHitboxView = null
 
-        visualContainer?.let { runCatching { windowManager.removeView(it) } }
-        visualContainer = null
+        textureView?.let { runCatching { windowManager.removeView(it) } }
         textureView = null
+        textureViewParams = null
 
         val rh = renderHandler
         val rt = renderThread
@@ -395,10 +415,23 @@ class PetOverlayService : Service() {
             NativePetBridge.nativeSetUserHidden(engineHandle, s.petHidden)
         }
 
-        // 1) Full-screen 100% click-through visual container with compact TextureView inside
-        val containerParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+        // Android 12+ (API 31+) blocks touches through FLAG_NOT_TOUCHABLE overlays whose
+        // WindowManager alpha exceeds InputManager.maximumObscuringOpacityForTouch (0.8f).
+        maxSafeOverlayAlpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val im = getSystemService(InputManager::class.java)
+            (im?.maximumObscuringOpacityForTouch ?: 0.8f).coerceIn(0.5f, 0.8f)
+        } else {
+            1.0f
+        }
+
+        // 1) Compact pet-sized non-touchable TextureView attached directly to WindowManager
+        // -> Leaves >85% of the screen completely unobscured so GitHub, Settings, Banking,
+        //    and all filterTouchesWhenObscured / Android 12+ apps remain 100% clickable!
+        val startX = (dm.widthPixels - defaultBoxPx) / 2
+        val startY = (dm.heightPixels * 0.6f).roundToInt()
+        val tvParams = WindowManager.LayoutParams(
+            defaultBoxPx,
+            defaultBoxPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -407,13 +440,14 @@ class PetOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = startX
+            y = startY
+            alpha = maxSafeOverlayAlpha
         }
+        textureViewParams = tvParams
 
         val tv = TextureView(this).apply {
             isOpaque = false
-            layoutParams = FrameLayout.LayoutParams(defaultBoxPx, defaultBoxPx)
-            translationX = ((dm.widthPixels - defaultBoxPx) / 2f)
-            translationY = (dm.heightPixels * 0.6f)
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                     val (bw, bh) = capBufferSize(width, height, 768)
@@ -451,19 +485,15 @@ class PetOverlayService : Service() {
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
             }
         }
+        lastWinX = startX
+        lastWinY = startY
         lastCanvasW = defaultBoxPx
         lastCanvasH = defaultBoxPx
+        lastAppliedAlpha = maxSafeOverlayAlpha
         textureView = tv
+        windowManager.addView(tv, tvParams)
 
-        val container = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            addView(tv)
-        }
-        visualContainer = container
-        windowManager.addView(container, containerParams)
-
-        // 2) Small transparent touch hitbox over the pet (receives direct tap/drag AND ACTION_OUTSIDE)
+        // 2) Small transparent touch hitbox over the pet body (receives direct tap/drag & ACTION_OUTSIDE)
         val hitboxSizePx = (88 * density).roundToInt().coerceAtLeast(72)
         val hitboxParams = WindowManager.LayoutParams(
             hitboxSizePx,
@@ -576,18 +606,79 @@ class PetOverlayService : Service() {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = event.rawX
                 downRawY = event.rawY
+                prevRawX = event.rawX
+                prevRawY = event.rawY
                 lastTouchTimeMs = nowMs
+                rubDistancePx = 0f
+                lastDirX = 0f
+                lastDirY = 0f
+                rubReversals = 0
                 isDragging = false
+                isPetting = false
+                longPressTriggered = false
+                mainHandler.removeCallbacks(longPressRunnable)
+                // Deliberate stationary hold (~900ms) opens Laser Mode so quick press-hold-drag never gets hijacked
+                mainHandler.postDelayed(longPressRunnable, 900L)
                 true
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = abs(event.rawX - downRawX)
-                val dy = abs(event.rawY - downRawY)
-                if (!isDragging && (dx > 14f || dy > 14f)) {
-                    isDragging = true
-                    renderHandler?.post {
-                        if (engineHandle != 0L) {
-                            NativePetBridge.nativeOnDragStart(engineHandle, rawXDp, rawYDp)
+                if (longPressTriggered) return true
+                val distFromDown = kotlin.math.hypot(
+                    (event.rawX - downRawX).toDouble(),
+                    (event.rawY - downRawY).toDouble()
+                ).toFloat()
+                val stepDx = event.rawX - prevRawX
+                val stepDy = event.rawY - prevRawY
+                val stepDist = kotlin.math.hypot(stepDx.toDouble(), stepDy.toDouble()).toFloat()
+                prevRawX = event.rawX
+                prevRawY = event.rawY
+
+                if (distFromDown > 12f * density) {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                }
+
+                if (!isDragging && !isPetting) {
+                    rubDistancePx += stepDist
+                    if (abs(stepDx) > 3f) {
+                        val dirX = if (stepDx > 0f) 1f else -1f
+                        if (lastDirX != 0f && dirX != lastDirX) rubReversals += 1
+                        lastDirX = dirX
+                    }
+                    if (abs(stepDy) > 3f) {
+                        val dirY = if (stepDy > 0f) 1f else -1f
+                        if (lastDirY != 0f && dirY != lastDirY) rubReversals += 1
+                        lastDirY = dirY
+                    }
+
+                    val dragStartDistPx = 16f * density
+                    val petStayRadiusPx = 56f * density
+
+                    if (rubReversals >= 1 && distFromDown <= petStayRadiusPx) {
+                        // Back-and-forth gentle rub over the pet -> Petting (elus)!
+                        isPetting = true
+                        rubDistancePx = 0f
+                        renderHandler?.post {
+                            if (engineHandle != 0L) {
+                                NativePetBridge.nativeOnPetStroke(engineHandle)
+                            }
+                        }
+                    } else if (distFromDown >= dragStartDistPx) {
+                        // Press + slide in one direction -> Move & Toss (tap tahan geser)!
+                        isDragging = true
+                        renderHandler?.post {
+                            if (engineHandle != 0L) {
+                                NativePetBridge.nativeOnDragStart(engineHandle, rawXDp, rawYDp)
+                            }
+                        }
+                    }
+                } else if (isPetting) {
+                    rubDistancePx += stepDist
+                    if (rubDistancePx >= 18f * density) {
+                        rubDistancePx = 0f
+                        renderHandler?.post {
+                            if (engineHandle != 0L) {
+                                NativePetBridge.nativeOnPetStroke(engineHandle)
+                            }
                         }
                     }
                 } else if (isDragging) {
@@ -602,14 +693,27 @@ class PetOverlayService : Service() {
                 true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(longPressRunnable)
                 val wasDragging = isDragging
+                val wasPetting = isPetting
+                val wasLongPress = longPressTriggered
                 isDragging = false
+                isPetting = false
+                longPressTriggered = false
+                if (wasLongPress) {
+                    return true
+                }
+                if (wasPetting) {
+                    return true
+                }
                 if (!wasDragging && event.actionMasked == MotionEvent.ACTION_UP) {
                     val nowUp = SystemClock.uptimeMillis()
-                    if (nowUp - lastTapUpMs <= 340L) {
+                    if (nowUp - lastTapUpMs <= 480L) {
                         lastTapUpMs = 0L
-                        mainHandler.post {
-                            if (laserOverlay != null) stopLaserMode() else startLaserMode()
+                        renderHandler?.post {
+                            if (engineHandle != 0L) {
+                                NativePetBridge.nativeOnDoubleTap(engineHandle)
+                            }
                         }
                         return true
                     }
@@ -672,25 +776,43 @@ class PetOverlayService : Service() {
         alpha: Float
     ) {
         val tv = textureView ?: return
+        val tvParams = textureViewParams ?: return
 
-        // Pure HWUI GPU translation — ZERO WindowManager Binder IPC, silky smooth across apps!
-        tv.translationX = winX
-        tv.translationY = winY
-        tv.alpha = alpha
+        val nx = winX.roundToInt()
+        val ny = winY.roundToInt()
+        val hidden = alpha < 0.05f
+        val effAlpha = if (hidden) 0f else (alpha * maxSafeOverlayAlpha).coerceIn(0f, maxSafeOverlayAlpha)
 
-        if (winW != lastCanvasW || winH != lastCanvasH) {
+        val targetVis = if (hidden) View.INVISIBLE else View.VISIBLE
+        if (tv.visibility != targetVis) {
+            tv.visibility = targetVis
+        }
+
+        val sizeChanged = winW != lastCanvasW || winH != lastCanvasH
+        val posChanged = nx != lastWinX || ny != lastWinY
+        val alphaChanged = abs(effAlpha - lastAppliedAlpha) >= 0.02f || (effAlpha == 0f && lastAppliedAlpha != 0f)
+
+        if (sizeChanged || posChanged || alphaChanged) {
+            tvParams.x = nx
+            tvParams.y = ny
+            tvParams.width = winW
+            tvParams.height = winH
+            tvParams.alpha = effAlpha
+            lastWinX = nx
+            lastWinY = ny
             lastCanvasW = winW
             lastCanvasH = winH
-            val lp = tv.layoutParams
-            lp.width = winW
-            lp.height = winH
-            tv.layoutParams = lp
-            tv.surfaceTexture?.let { st ->
-                val (bw, bh) = capBufferSize(winW, winH, 768)
-                st.setDefaultBufferSize(bw, bh)
-                renderHandler?.post {
-                    if (engineHandle != 0L) {
-                        NativePetBridge.nativeResizeSurface(engineHandle, bw, bh)
+            lastAppliedAlpha = effAlpha
+            runCatching { windowManager.updateViewLayout(tv, tvParams) }
+
+            if (sizeChanged) {
+                tv.surfaceTexture?.let { st ->
+                    val (bw, bh) = capBufferSize(winW, winH, 768)
+                    st.setDefaultBufferSize(bw, bh)
+                    renderHandler?.post {
+                        if (engineHandle != 0L) {
+                            NativePetBridge.nativeResizeSurface(engineHandle, bw, bh)
+                        }
                     }
                 }
             }
@@ -701,7 +823,11 @@ class PetOverlayService : Service() {
         val params = touchHitboxParams ?: return
         val nowMs = SystemClock.uptimeMillis()
 
-        val hidden = alpha < 0.05f
+        val targetHitVis = if (hidden) View.INVISIBLE else View.VISIBLE
+        if (hitbox.visibility != targetHitVis) {
+            hitbox.visibility = targetHitVis
+        }
+
         val nonTouchableFlag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         val currentlyUntouchable = (params.flags and nonTouchableFlag) != 0
         val flagsChanged = hidden != currentlyUntouchable
@@ -717,7 +843,7 @@ class PetOverlayService : Service() {
         }
         val movedEnough = abs(targetHitX - lastHitboxX) > 28 || abs(targetHitY - lastHitboxY) > 28
 
-        if (flagsChanged || (!isDragging && movedEnough && nowMs - lastHitboxUpdateMs >= 160L)) {
+        if (flagsChanged || (!isDragging && !hidden && movedEnough && nowMs - lastHitboxUpdateMs >= 160L)) {
             if (flagsChanged) {
                 params.flags = if (hidden) {
                     params.flags or nonTouchableFlag

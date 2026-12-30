@@ -31,6 +31,7 @@ object NativePetBridge {
     const val SOUND_FALL = 3
     const val SOUND_MEOW = 4
     const val SOUND_ROLL = 5
+    const val SOUND_DIZZY = 6
 
     external fun nativeInitLogging()
 
@@ -98,6 +99,10 @@ object NativePetBridge {
     external fun nativeSetBattery(handle: Long, percent: Int, charging: Boolean)
 
     external fun nativeOnTap(handle: Long)
+
+    external fun nativeOnDoubleTap(handle: Long)
+
+    external fun nativeOnPetStroke(handle: Long)
 
     external fun nativeOnOutsideTouch(handle: Long)
 

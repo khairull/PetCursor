@@ -17,14 +17,14 @@ val hasReleaseSigning = keystorePropsFile.exists() &&
 
 android {
     namespace = "id.my.elkhair.pocketpaws"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "id.my.elkhair.pocketpaws"
+        applicationId = "id.my.elkhair.petscreen"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        targetSdk = 36
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

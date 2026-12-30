@@ -1,10 +1,10 @@
-# My Pocket Paws — Google Play Store Listing (ID & EN)
+# Pet Screen — Google Play Store Listing (ID & EN)
 
-- **Package Name:** `id.my.elkhair.pocketpaws`
-- **Version:** `1.1.0` (`versionCode 2`)
+- **Package Name:** `id.my.elkhair.petscreen`
+- **Version:** `1.2.0` (`versionCode 4`)
 - **Developer:** eLKhair Dev
-- **Website:** `https://pocketpaws.elkhair.my.id`
-- **Privacy Policy URL:** `https://elkhair.my.id/kebijakan-privasi/#pocketpaws`
+- **Website:** `https://petscreen.elkhair.my.id`
+- **Privacy Policy URL:** `https://elkhair.my.id/kebijakan-privasi/#petscreen`
 - **Support Email:** `dev@elkhair.my.id`
 - **Category:** Personalization (Personalisasi) *(atau Entertainment / Hiburan)*
 - **Pricing:** Free (Gratis), No In-App Purchases, No Ads
@@ -16,7 +16,7 @@
 
 ### Nama Aplikasi (≤ 30 karakter)
 ```
-My Pocket Paws
+Pet Screen
 ```
 *(14 karakter)*
 
@@ -28,9 +28,9 @@ Teman peliharaan virtual di layar Android: ramah keyboard, lucu & 100% offline.
 
 ### Deskripsi Lengkap / Full Description (≤ 4000 karakter)
 ```
-Hadirkan teman peliharaan virtual yang menggemaskan langsung di layar Android-mu dengan My Pocket Paws!
+Hadirkan teman peliharaan virtual yang menggemaskan langsung di layar Android-mu dengan Pet Screen!
 
-My Pocket Paws menemanimu di layar beranda maupun saat membuka aplikasi lain — mengejar sentuhan, bermain titik laser, duduk rapi di atas keyboard saat kamu mengetik, lalu tidur pulas saat santai. Sepenuhnya 100% offline, gratis, tanpa akun, dan tanpa iklan.
+Pet Screen menemanimu di layar beranda maupun saat membuka aplikasi lain — mengejar sentuhan, bermain titik laser, duduk rapi di atas keyboard saat kamu mengetik, lalu tidur pulas saat santai. Sepenuhnya 100% offline, gratis, tanpa akun, dan tanpa iklan.
 
 🐾 RAMAH KEYBOARD (KEYBOARD-AWARE)
 Tidak perlu khawatir terganggu saat membalas chat! Pilih mode favoritmu:
@@ -62,18 +62,20 @@ Tidak perlu khawatir terganggu saat membalas chat! Pilih mode favoritmu:
 • Tanpa iklan, tanpa analitik, dan tanpa pelacakan.
 • Tidak menggunakan AccessibilityService dan tidak pernah membaca layar atau ketikanmu.
 
-Unduh My Pocket Paws sekarang dan miliki teman kecil yang selalu siap menemani harimu!
+Unduh Pet Screen sekarang dan miliki teman kecil yang selalu siap menemani harimu!
 ```
 
-### Catatan Rilis / Release Notes (`v1.1.0`)
+### Catatan Rilis / Release Notes (`v1.2.0`)
 ```
-Rilis perdana My Pocket Paws v1.1.0!
-• 5 spesies peliharaan dengan Studio kustomisasi lengkap
-• Ramah keyboard (duduk di atas toolbar atau sembunyi otomatis)
-• Mode Tap & Nap, Auto Roaming opsional, dan Mode Main Laser
-• Mainan interaktif & 6 efek kekuatan GPU langsung di layar
-• Reaksi goyang, baterai, layar penuh, dan Quick Settings Tile
-• 100% offline, gratis, dan tanpa iklan
+<id>
+Pembaruan Pet Screen v1.2.0!
+• Elus pet dengan usap jari: reaksi manja + suara meow kucing baru yang lebih imut
+• Ketuk 2× pada pet untuk animasi pusing lucu (@_@ + bintang berputar + suara)
+• Geser untuk pindah & lempar pet — kena tepi layar bikin pet pusing lalu marah lucu!
+• Tekan tahan (~1 dtk) pada pet untuk Mode Laser
+• 6 Tema Warna Soft di Studio (Peach, Sakura, Matcha, Lavender, Sky, Butter)
+• Perbaikan mulut mode cute & jubah (Cape) halus untuk semua pet
+</id>
 ```
 
 ---
@@ -82,7 +84,7 @@ Rilis perdana My Pocket Paws v1.1.0!
 
 ### App Name (≤ 30 chars)
 ```
-My Pocket Paws
+Pet Screen
 ```
 *(14 chars)*
 
@@ -94,9 +96,9 @@ Cozy interactive Android screen pet: keyboard-aware, playful & 100% offline.
 
 ### Full Description (≤ 4000 chars)
 ```
-Bring an adorable virtual pet companion right onto your Android screen with My Pocket Paws!
+Bring an adorable virtual pet companion right onto your Android screen with Pet Screen!
 
-My Pocket Paws hangs out on your home screen and over your apps — reacting to your taps, chasing a glowing laser dot, perching calmly above your keyboard while you type, and curling up for a nap when you take a break. 100% offline, completely free, no account required, and zero ads.
+Pet Screen hangs out on your home screen and over your apps — reacting to your taps, chasing a glowing laser dot, perching calmly above your keyboard while you type, and curling up for a nap when you take a break. 100% offline, completely free, no account required, and zero ads.
 
 🐾 KEYBOARD-AWARE BY DESIGN
 Never get interrupted while typing! Choose your preferred mode:
@@ -128,16 +130,18 @@ Never get interrupted while typing! Choose your preferred mode:
 • Zero ads, zero analytics, zero tracking.
 • Never uses AccessibilityService and never reads your screen or keystrokes.
 
-Download My Pocket Paws today and enjoy a cozy little companion wherever you go!
+Download Pet Screen today and enjoy a cozy little companion wherever you go!
 ```
 
-### Release Notes (`v1.1.0`)
+### Release Notes (`v1.2.0`)
 ```
-Initial release of My Pocket Paws v1.1.0!
-• 5 customizable pet species with live GPU Studio preview
-• Keyboard-aware perch (clears keyboard toolbar) or auto-hide mode
-• Tap & Nap mode, optional Auto Roaming, and interactive Laser Play Mode
-• Interactive toys & 6 live GPU power effects on your screen
-• Shake tumble, battery moods, fullscreen auto-hide, and Quick Settings Tile
-• 100% offline, free, and ad-free
+<en-US>
+Pet Screen v1.2.0 update!
+• Stroke to pet: affectionate nuzzle animation with a cute new kitten meow & purr
+• Double-tap your pet for a funny dizzy wobble (@_@ spiral eyes, stars & sound)
+• Drag to move & toss — bonking a screen edge makes your pet dizzy, then cutely grumpy!
+• Long-press (~1s) on your pet for Laser Play Mode
+• 6 Soft Pastel Studio Themes (Peach, Sakura, Matcha, Lavender, Sky, Butter)
+• Cuter rounded mouths & smoother flowing capes for all pets
+</en-US>
 ```

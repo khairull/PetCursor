@@ -31,6 +31,9 @@ pub enum Act {
     Yawn,
     Wave,
     Startle,
+    Pet,
+    Dizzy,
+    Angry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +42,7 @@ pub enum EyeMode {
     Happy = 1,
     Closed = 2,
     Dizzy = 3,
+    Angry = 4,
 }
 
 impl Act {
@@ -59,6 +63,9 @@ impl Act {
             Self::Yawn => Some(1.6),
             Self::Wave => Some(1.4),
             Self::Startle => Some(0.75),
+            Self::Pet => Some(1.6),
+            Self::Dizzy => Some(2.8),
+            Self::Angry => Some(2.2),
             _ => None,
         }
     }
@@ -279,8 +286,12 @@ impl Animator {
             self.motion.squash -= 1.6;
         } else if self.act == Act::Sit || self.act == Act::Sleep {
             self.motion.squash -= 1.4;
-        } else if self.act == Act::Meow || self.act == Act::Purr {
+        } else if self.act == Act::Meow || self.act == Act::Purr || self.act == Act::Pet {
             self.motion.squash += 1.8;
+        } else if self.act == Act::Dizzy {
+            self.motion.squash -= 1.8;
+        } else if self.act == Act::Angry {
+            self.motion.squash += 2.2;
         } else if self.act == Act::BothPaws {
             self.motion.squash += 2.4;
         } else if self.act == Act::Stretch || self.act == Act::Wake {
@@ -344,6 +355,7 @@ impl Animator {
             Act::Walk | Act::Run | Act::Drag | Act::Roll | Act::ChaseTail => 34.0,
             Act::Sleep | Act::Sit | Act::Loading => 11.0,
             Act::Play | Act::Dance | Act::Knead | Act::Sneeze | Act::Yawn | Act::Wave => 24.0,
+            Act::Dizzy | Act::Angry => 26.0,
             _ => 19.0,
         };
 
@@ -377,8 +389,9 @@ impl Animator {
                     EyeMode::Open
                 }
             }
-            Act::Purr | Act::Meow | Act::Dance | Act::Knead => EyeMode::Happy,
-            Act::Fall => EyeMode::Dizzy,
+            Act::Purr | Act::Meow | Act::Dance | Act::Knead | Act::Pet => EyeMode::Happy,
+            Act::Fall | Act::Dizzy => EyeMode::Dizzy,
+            Act::Angry => EyeMode::Angry,
             Act::Sneeze => {
                 if self.t > 0.35 && self.t < 0.85 {
                     EyeMode::Closed
@@ -448,6 +461,76 @@ impl Animator {
             Act::Walk => self.walk(&mut p),
             Act::Run => self.run(&mut p),
             Act::Sit => self.sit(&mut p),
+            Act::Pet => {
+                self.sit(&mut p);
+                let w = self.time * 4.4;
+                p.head.z += 2.5 + w.sin() * 1.4;
+                p.head.x += 2.2;
+                p.head.y = (self.time * 38.0).sin() * 0.45 + (w * 0.85).sin() * 2.4;
+                p.chest.y = -(self.time * 38.0).sin() * 0.35;
+                p.head_pitch = 0.44 + (w * 0.9).sin() * 0.08;
+                p.head_roll = (w * 0.95).sin() * 0.24;
+                p.head_yaw = (w * 0.75).sin() * 0.22;
+                p.ear_back = 0.28 + (self.time * 5.2).sin() * 0.08;
+                p.squash = 0.04 + (w * 1.05).sin() * 0.03;
+                p.tail_base = Vec3::new(-11.0, 0.0, 2.0);
+                p.tail_up = 1.12 + (self.time * 2.8).sin() * 0.14;
+                p.tail_curl = 0.26;
+                p.tail_side = (self.time * 3.6).sin() * 0.65;
+                p.tail_side_curl = 0.18;
+                p.tail_wave = 0.16;
+                let k = (self.time * 5.4).sin();
+                p.fl.z += k.max(0.0) * 4.5;
+                p.fr.z += (-k).max(0.0) * 4.5;
+                p.mouth = 0.16 * (self.time * 3.2).sin().max(0.0);
+            }
+            Act::Dizzy => {
+                self.sit(&mut p);
+                if self.t < 2.25 {
+                    let w = self.time * 6.5;
+                    p.head.y = w.sin() * 6.2;
+                    p.head.z += (w * 0.5).cos() * 2.2 - 1.5;
+                    p.chest.y = (w - 0.6).sin() * 3.6;
+                    p.head_roll = w.sin() * 0.48;
+                    p.head_yaw = (self.time * 5.2).cos() * 0.42;
+                    p.head_pitch = 0.06 + (self.time * 4.8).sin() * 0.16;
+                    p.ear_back = 0.55;
+                    p.squash = w.cos() * 0.05;
+                    p.mouth = 0.36 + (self.time * 7.0).sin().abs() * 0.18;
+                    p.tail_up = 0.45;
+                    p.tail_side = -w.sin() * 0.65;
+                    p.tail_wave = 0.18;
+                } else {
+                    let shake = self.time * 28.0;
+                    p.head_yaw = shake.sin() * 0.45;
+                    p.head_roll = shake.cos() * 0.24;
+                    p.ear_back = 0.35;
+                    p.mouth = 0.0;
+                }
+            }
+            Act::Angry => {
+                let w = self.time * 11.0;
+                p.hip = Vec3::new(-15.0, 0.0, 38.0 + (w * 0.5).sin() * 1.4);
+                p.chest = Vec3::new(11.0, 0.0, 39.0 + (w * 0.5).cos() * 1.2);
+                p.head = Vec3::new(23.0, (w * 0.7).sin() * 2.2, 51.0);
+                p.hip_r = 16.5;
+                p.chest_r = 15.5;
+                p.head_pitch = -0.16;
+                p.head_roll = (w * 0.8).sin() * 0.14;
+                p.head_yaw = (w * 0.65).sin() * 0.22;
+                p.ear_back = 0.95;
+                p.squash = 0.05 + (w * 0.5).sin() * 0.03;
+                let stomp = (self.time * 14.0).sin();
+                p.fl = Vec3::new(14.0, 7.0, 5.0 + stomp.max(0.0) * 7.5);
+                p.fr = Vec3::new(14.0, -7.0, 5.0 + (-stomp).max(0.0) * 7.5);
+                p.hl = Vec3::new(-18.0, 7.5, 5.0);
+                p.hr = Vec3::new(-18.0, -7.5, 5.0);
+                p.tail_up = 1.38;
+                p.tail_curl = 0.12;
+                p.tail_side = (self.time * 12.0).sin() * 0.85;
+                p.tail_wave = 0.32;
+                p.mouth = 0.58 * (self.time * 5.2).sin().max(0.0);
+            }
             Act::Play => self.toy.apply_pose(&mut p, self.t),
             Act::Loading => {
                 self.sit(&mut p);

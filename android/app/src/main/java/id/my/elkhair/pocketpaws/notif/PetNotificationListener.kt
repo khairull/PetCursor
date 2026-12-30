@@ -34,7 +34,7 @@ class PetNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         // Ignore our own overlay notification & ongoing silent system notifications
-        if (sbn.packageName.startsWith("id.my.elkhair.pocketpaws")) return
+        if (sbn.packageName == packageName || sbn.packageName.startsWith("id.my.elkhair.petscreen")) return
         if (sbn.isOngoing) return
         _notificationPing.tryEmit(Unit)
     }

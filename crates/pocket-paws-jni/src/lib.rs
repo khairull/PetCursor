@@ -387,6 +387,28 @@ mod android_jni {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeOnDoubleTap(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+    ) {
+        unsafe {
+            with_handle(handle, |h| h.engine.on_double_tap());
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeOnPetStroke(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+    ) {
+        unsafe {
+            with_handle(handle, |h| h.engine.on_pet_stroke());
+        }
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeOnOutsideTouch(
         _env: JNIEnv,
         _class: JClass,

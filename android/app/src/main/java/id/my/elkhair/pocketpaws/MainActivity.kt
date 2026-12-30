@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
             val settings by prefs.settingsFlow.collectAsState(initial = PetSettings())
             val isRunning by PetOverlayService.isRunning.collectAsState()
 
-            PocketPawsTheme {
+            PocketPawsTheme(themeId = settings.studioTheme) {
                 StudioScreen(
                     settings = settings,
                     hasOverlayPermission = hasOverlayPermission,
@@ -78,10 +78,14 @@ class MainActivity : ComponentActivity() {
                     onToggleSmartSounds = { on -> lifecycleScope.launch { prefs.setSmartSounds(on) } },
                     onChangeSoundVolume = { vol -> lifecycleScope.launch { prefs.setSoundVolume(vol) } },
                     onPreviewSoundVolume = { animal, vol -> previewSoundPlayer.playPreview(animal, vol) },
+                    onPreviewSoundCue = { cue, animal ->
+                        previewSoundPlayer.playCue(cue, animal, settings.smartSounds, settings.soundVolume)
+                    },
                     onToggleBatteryReactions = { on -> lifecycleScope.launch { prefs.setBatteryReactions(on) } },
                     onToggleShakeReaction = { on -> lifecycleScope.launch { prefs.setShakeReaction(on) } },
                     onToggleFullscreenAutoHide = { on -> lifecycleScope.launch { prefs.setFullscreenAutoHide(on) } },
                     onToggleNotifReaction = { on -> lifecycleScope.launch { prefs.setNotifReaction(on) } },
+                    onSelectStudioTheme = { themeId -> lifecycleScope.launch { prefs.setStudioTheme(themeId) } },
                     onOpenPrivacyPolicy = { openPrivacyPolicy() }
                 )
             }
@@ -121,7 +125,7 @@ class MainActivity : ComponentActivity() {
     private fun openPrivacyPolicy() {
         val intent = Intent(
             Intent.ACTION_VIEW,
-            Uri.parse("https://elkhair.my.id/kebijakan-privasi/#pocketpaws")
+            Uri.parse("https://elkhair.my.id/kebijakan-privasi/#petscreen")
         )
         runCatching { startActivity(intent) }
     }

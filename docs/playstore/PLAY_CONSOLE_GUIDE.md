@@ -1,6 +1,6 @@
-# My Pocket Paws — Google Play Console Submission Guide
+# Pet Screen — Google Play Console Submission Guide
 
-Panduan lengkap langkah demi langkah untuk mengunggah **My Pocket Paws** (`id.my.elkhair.pocketpaws`, `v1.1.0`, `versionCode 2`) ke Google Play Console tanpa kendala review.
+Panduan lengkap langkah demi langkah untuk mengunggah **Pet Screen** (`id.my.elkhair.petscreen`, `v1.1.0`, `versionCode 3`, `targetSdk 36`) ke Google Play Console tanpa kendala review.
 
 ---
 
@@ -15,8 +15,8 @@ Panduan lengkap langkah demi langkah untuk mengunggah **My Pocket Paws** (`id.my
 | Feature Graphic (`1024x500` PNG) | `docs/playstore/feature_graphic_1024x500.png` | Siap |
 | Screenshots HP | `docs/playstore/screenshots/` *(capture dari A33 / tambah manual jika perlu 2–8 gambar)* | Siap/Opsional |
 | Store Listing (ID & EN) | `docs/playstore/STORE_LISTING.md` | Siap |
-| Kebijakan Privasi (Live) | `https://elkhair.my.id/kebijakan-privasi/#pocketpaws` | Live |
-| Website Aplikasi (Live) | `https://pocketpaws.elkhair.my.id` | Live |
+| Kebijakan Privasi (Live) | `https://elkhair.my.id/kebijakan-privasi/#petscreen` | Live |
+| Website Aplikasi (Live) | `https://petscreen.elkhair.my.id` | Live |
 | 16 KB ELF Page Alignment (`arm64-v8a` & `armeabi-v7a`) | `Align = 0x4000` (terverifikasi `llvm-readelf`) | Lolos Android 15+ |
 
 > [!CAUTION]
@@ -27,7 +27,7 @@ Panduan lengkap langkah demi langkah untuk mengunggah **My Pocket Paws** (`id.my
 ## 2. Jawaban Formulir *App Content* (Konten Aplikasi)
 
 ### A. Privacy Policy (Kebijakan Privasi)
-- **URL:** `https://elkhair.my.id/kebijakan-privasi/#pocketpaws`
+- **URL:** `https://elkhair.my.id/kebijakan-privasi/#petscreen`
 
 ### B. Ads (Iklan)
 - *Does your app contain ads?* → **No, my app does not contain ads**
@@ -65,13 +65,13 @@ Play Console akan mendeteksi izin `FOREGROUND_SERVICE_SPECIAL_USE` dari `Android
 
 ### Teks Penjelasan (Copy-Paste ke kolom *Explain your use case*)
 ```
-My Pocket Paws renders an interactive virtual pet companion floating over the user's home screen and other apps using SYSTEM_ALERT_WINDOW. Because the user continuously sees and interacts with the pet (tapping, double-tapping to launch Laser Play Mode, perching above the keyboard while typing, shaking the device for a tumble roll, and toggling visibility via Quick Settings Tile) across app switches, an active Foreground Service with type specialUse is strictly required to keep the overlay window and GPU animation loop alive. No other foreground service category (media, location, camera, dataSync, etc.) fits a user-visible interactive screen pet overlay. The service only runs after the user explicitly enables it inside the app, displays a transparent persistent status notification ("My Pocket Paws aktif"), and can be stopped or hidden anytime with one tap.
+Pet Screen renders an interactive virtual pet companion floating over the user's home screen and other apps using SYSTEM_ALERT_WINDOW. Because the user continuously sees and interacts with the pet (tapping, double-tapping to launch Laser Play Mode, perching above the keyboard while typing, shaking the device for a tumble roll, and toggling visibility via Quick Settings Tile) across app switches, an active Foreground Service with type specialUse is strictly required to keep the overlay window and GPU animation loop alive. No other foreground service category (media, location, camera, dataSync, etc.) fits a user-visible interactive screen pet overlay. The service only runs after the user explicitly enables it inside the app, displays a transparent persistent status notification ("Pet Screen aktif"), and can be stopped or hidden anytime with one tap.
 ```
 
 ### Naskah Rekam Layar Video Demo (20–25 detik untuk YouTube Unlisted)
 Rekam layar Galaxy A33 tanpa suara (atau teks singkat):
-1. **(0–5 dtk):** Buka **My Pocket Paws** → tekan tombol **Aktifkan Peliharaan** → tampilkan izin overlay sudah aktif dan peliharaan muncul di layar.
-2. **(5–10 dtk):** Kembali ke **Home Screen** & tarik panel notifikasi sebentar untuk menunjukkan notifikasi persisten `"My Pocket Paws aktif"`.
+1. **(0–5 dtk):** Buka **Pet Screen** → tekan tombol **Aktifkan Peliharaan** → tampilkan izin overlay sudah aktif dan peliharaan muncul di layar.
+2. **(5–10 dtk):** Kembali ke **Home Screen** & tarik panel notifikasi sebentar untuk menunjukkan notifikasi persisten `"Pet Screen aktif"`.
 3. **(10–16 dtk):** Ketuk dua kali pada peliharaan untuk demo **Laser Play Mode** (seret titik merah 2 detik, peliharaan mengejar).
 4. **(16–22 dtk):** Buka aplikasi lain (mis. Chrome/Catatan) dan buka **keyboard** untuk menunjukkan peliharaan bertengger rapi di atas keyboard, lalu tarik Quick Settings Tile atau kembali ke aplikasi dan tekan **Matikan** untuk menunjukkan kontrol penuh pengguna.
 

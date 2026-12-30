@@ -393,11 +393,12 @@ fn shade(at: vec2<f32>) -> vec4<f32> {
         let ex = 0.43;
         let e = vec2<f32>(abs(l) - ex, uu - 0.03) / es;
         let fw = max(aa / u.headC.w / es * 1.1 / max(0.3, abs(f)), 0.02);
+        let face_col = col;
         if (abs(l) < 1.0) {
             var mode = i32(u.p1.z);
             let open = u.p1.w;
             if (mode == 0 && open < 0.25) { mode = 2; }
-            if (mode == 0) {
+            if (mode == 0 || mode == 4) {
                 let g = vec2<f32>(e.x, e.y / mix(0.4, 1.0, open));
                 let r = length(g);
                 // Subtle soft eye socket rim for crisp separation
@@ -414,6 +415,14 @@ fn shade(at: vec2<f32>) -> vec4<f32> {
                 let gl = select(0.17, 0.24, u.p3.y > 0.8);
                 col = mix(col, vec3<f32>(1.0), cover(length(g - vec2<f32>(-0.26, 0.30)) - gl, fw));
                 col = mix(col, vec3<f32>(1.0), cover(length(g - vec2<f32>(0.25, -0.25)) - gl * 0.46, fw) * 0.78);
+                if (mode == 4) {
+                    let slant_y = 0.48 + e.x * 0.52;
+                    let lid_cov = cover(slant_y - e.y, fw * 1.2) * cover(r - 1.08, fw);
+                    col = mix(col, face_col, lid_cov);
+                    let brow_d = max(abs(e.y - slant_y) - 0.16, abs(e.x) - 1.08);
+                    let brow_col = select(u.pupil.rgb, vec3<f32>(0.92, 0.42, 0.34), base_lum < 0.12);
+                    col = mix(col, brow_col, cover(brow_d, fw));
+                }
             } else if (mode == 3) {
                 let r = length(e);
                 let a = atan2(e.y, e.x) / 6.28318 * select(-1.0, 1.0, l > 0.0);
@@ -432,13 +441,18 @@ fn shade(at: vec2<f32>) -> vec4<f32> {
         }
         let fa = aa / u.headC.w * 1.2;
         if (u.p2.x > 0.03) {
+            // Cute kawaii rounded open mouth (no sharp vampire fangs on any pet)
             let k = u.p2.x;
             let g = vec2<f32>(l, uu + 0.42);
-            let mth = max(length(g / vec2<f32>(0.20, 0.30 * k)) - 1.0, (g.y - 0.12 * k) / 0.2) * 0.2;
-            col = mix(col, vec3<f32>(0.66, 0.13, 0.18), cover(mth, fa));
-            col = mix(col, vec3<f32>(0.95, 0.50, 0.52), cover(max(mth, (length((g + vec2<f32>(0.0, 0.22 * k)) / vec2<f32>(0.13, 0.12)) - 1.0) * 0.12), fa));
-            let tooth = max(abs(abs(l) - 0.09) - 0.035 * clamp((g.y + 0.02) / (0.12 * k), 0.0, 1.0), -g.y - 0.02);
-            col = mix(col, vec3<f32>(1.0), cover(max(tooth, mth), fa) * step(0.4, k));
+            let upper_lip = 0.095 * k + 0.018 * cos(clamp(l * 16.0, -3.14159, 3.14159));
+            let mth = max(length(g / vec2<f32>(0.175, 0.245 * k)) - 1.0, (g.y - upper_lip) / 0.18) * 0.18;
+            col = mix(col, vec3<f32>(0.56, 0.16, 0.23), cover(mth, fa));
+            let tongue_d = (length((g + vec2<f32>(0.0, 0.155 * k)) / vec2<f32>(0.125, 0.115)) - 1.0) * 0.115;
+            col = mix(col, vec3<f32>(0.98, 0.58, 0.64), cover(max(mth, tongue_d), fa));
+            if (u.p3.z == 4.0) {
+                let b_tooth = (length(vec2<f32>(l / 0.052, (g.y - 0.058 * k) / 0.044)) - 1.0) * 0.045;
+                col = mix(col, vec3<f32>(0.99, 0.99, 1.0), cover(max(b_tooth, mth), fa) * step(0.32, k));
+            }
         }
         if (u.p2.y >= 0.0) {
             let g = vec2<f32>(l, uu - 0.52);
