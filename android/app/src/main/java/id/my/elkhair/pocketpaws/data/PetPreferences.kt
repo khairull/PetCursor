@@ -17,6 +17,7 @@ data class PetSettings(
     val styleId: String = "tuxedo",
     val customStyleJson: String = "",
     val petSize: Float = 1.0f,
+    val petOpacity: Float = 1.0f,
     val keyboardMode: Int = NativePetBridge.KEYBOARD_MODE_SIT,
     val autoRoaming: Boolean = false,
     val smartSounds: Boolean = true,
@@ -25,6 +26,7 @@ data class PetSettings(
     val petHidden: Boolean = false,
     val toy: String = "yarn",
     val power: String = "none",
+    val powerColor: String = "auto",
     val shakeReaction: Boolean = true,
     val fullscreenAutoHide: Boolean = true,
     val notifReaction: Boolean = false,
@@ -36,6 +38,7 @@ class PetPreferences(private val context: Context) {
         val STYLE_ID = stringPreferencesKey("style_id")
         val CUSTOM_STYLE_JSON = stringPreferencesKey("custom_style_json")
         val PET_SIZE = floatPreferencesKey("pet_size")
+        val PET_OPACITY = floatPreferencesKey("pet_opacity")
         val KEYBOARD_MODE = intPreferencesKey("keyboard_mode")
         val AUTO_ROAMING = booleanPreferencesKey("auto_roaming")
         val SMART_SOUNDS = booleanPreferencesKey("smart_sounds")
@@ -44,6 +47,7 @@ class PetPreferences(private val context: Context) {
         val PET_HIDDEN = booleanPreferencesKey("pet_hidden")
         val TOY = stringPreferencesKey("toy")
         val POWER = stringPreferencesKey("power")
+        val POWER_COLOR = stringPreferencesKey("power_color")
         val SHAKE_REACTION = booleanPreferencesKey("shake_reaction")
         val FULLSCREEN_AUTO_HIDE = booleanPreferencesKey("fullscreen_auto_hide")
         val NOTIF_REACTION = booleanPreferencesKey("notif_reaction")
@@ -55,6 +59,7 @@ class PetPreferences(private val context: Context) {
             styleId = prefs[Keys.STYLE_ID] ?: "tuxedo",
             customStyleJson = prefs[Keys.CUSTOM_STYLE_JSON] ?: "",
             petSize = prefs[Keys.PET_SIZE] ?: 1.0f,
+            petOpacity = (prefs[Keys.PET_OPACITY] ?: 1.0f).coerceIn(0.5f, 1.0f),
             keyboardMode = prefs[Keys.KEYBOARD_MODE] ?: NativePetBridge.KEYBOARD_MODE_SIT,
             autoRoaming = prefs[Keys.AUTO_ROAMING] ?: false,
             smartSounds = prefs[Keys.SMART_SOUNDS] ?: true,
@@ -63,6 +68,7 @@ class PetPreferences(private val context: Context) {
             petHidden = prefs[Keys.PET_HIDDEN] ?: false,
             toy = prefs[Keys.TOY] ?: "yarn",
             power = prefs[Keys.POWER] ?: "none",
+            powerColor = prefs[Keys.POWER_COLOR] ?: "auto",
             shakeReaction = prefs[Keys.SHAKE_REACTION] ?: true,
             fullscreenAutoHide = prefs[Keys.FULLSCREEN_AUTO_HIDE] ?: true,
             notifReaction = prefs[Keys.NOTIF_REACTION] ?: false,
@@ -70,10 +76,10 @@ class PetPreferences(private val context: Context) {
         )
     }
 
-    suspend fun selectPreset(id: String) {
+    suspend fun selectPreset(id: String, customStyleJson: String = "") {
         context.dataStore.edit {
             it[Keys.STYLE_ID] = id
-            it[Keys.CUSTOM_STYLE_JSON] = ""
+            it[Keys.CUSTOM_STYLE_JSON] = customStyleJson
         }
     }
 
@@ -83,6 +89,10 @@ class PetPreferences(private val context: Context) {
 
     suspend fun setPetSize(size: Float) {
         context.dataStore.edit { it[Keys.PET_SIZE] = size.coerceIn(0.55f, 1.8f) }
+    }
+
+    suspend fun setPetOpacity(opacity: Float) {
+        context.dataStore.edit { it[Keys.PET_OPACITY] = opacity.coerceIn(0.5f, 1.0f) }
     }
 
     suspend fun setKeyboardMode(mode: Int) {
@@ -115,6 +125,10 @@ class PetPreferences(private val context: Context) {
 
     suspend fun setPower(power: String) {
         context.dataStore.edit { it[Keys.POWER] = power }
+    }
+
+    suspend fun setPowerColor(hex: String) {
+        context.dataStore.edit { it[Keys.POWER_COLOR] = hex }
     }
 
     suspend fun setShakeReaction(enabled: Boolean) {

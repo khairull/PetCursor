@@ -23,6 +23,14 @@ pub struct Uniforms {
     pub head_f: Vec4,
     pub head_l: Vec4,
     pub head_u: Vec4,
+    pub neck_c: Vec4,
+    pub neck_f: Vec4,
+    pub neck_l: Vec4,
+    pub neck_u: Vec4,
+    pub back_c: Vec4,
+    pub back_f: Vec4,
+    pub back_l: Vec4,
+    pub back_u: Vec4,
     pub fur: Vec4,
     pub fur2: Vec4,
     pub eye: Vec4,
@@ -31,6 +39,9 @@ pub struct Uniforms {
     pub line: Vec4,
     pub inner: Vec4,
     pub acc: Vec4,
+    pub acc_head: Vec4,
+    pub acc_face: Vec4,
+    pub acc_back: Vec4,
     pub p1: Vec4,
     pub p2: Vec4,
     pub p3: Vec4,
@@ -53,6 +64,7 @@ pub enum Part {
     Muzzle = 12,
     ToyA = 13,
     ToyB = 14,
+    Lens = 15,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -73,6 +85,9 @@ pub struct Rig {
     sx: f32,
     cy: f32,
     sy: f32,
+    cam_s: f32,
+    cam_c: f32,
+    cam_pitch: f32,
     rolling: bool,
     f: Vec3,
     l: Vec3,
@@ -85,14 +100,23 @@ impl Rig {
     pub const CANVAS_H: f32 = 220.0;
     pub const ORIGIN_X: f32 = 120.0;
     pub const ORIGIN_Y: f32 = 58.0;
+    pub const CAM_PITCH_DEFAULT: f32 = 0.4335;
     const CAM_S: f32 = 0.42;
     const CAM_C: f32 = 0.9075;
+    const ORBIT_PIVOT_Z: f32 = 34.0;
 
     pub fn project_ground(x: f32, y: f32) -> Vec2 {
         Vec2::new(x, y * Self::CAM_S)
     }
 
-    fn new(p: Pose, heading: f32) -> Self {
+    fn new(p: Pose, heading: f32, cam_pitch: f32) -> Self {
+        let clamped_pitch = cam_pitch.clamp(-1.45, 1.45);
+        let is_default = (clamped_pitch - Self::CAM_PITCH_DEFAULT).abs() < 1e-4;
+        let (cam_s, cam_c) = if is_default {
+            (Self::CAM_S, Self::CAM_C)
+        } else {
+            (clamped_pitch.sin(), clamped_pitch.cos())
+        };
         Self {
             o: RigFrame {
                 prims: Vec::with_capacity(80),
@@ -105,6 +129,9 @@ impl Rig {
             sx: p.roll_x.sin(),
             cy: p.roll_y.cos(),
             sy: p.roll_y.sin(),
+            cam_s,
+            cam_c,
+            cam_pitch: clamped_pitch,
             rolling: p.roll_x.abs() > 0.01 || p.roll_y.abs() > 0.01,
             f: Vec3::ZERO,
             l: Vec3::ZERO,
@@ -153,20 +180,21 @@ impl Rig {
         );
         Vec3::new(
             w.x,
-            w.y * Self::CAM_S + w.z * Self::CAM_C,
-            -w.y * Self::CAM_C + w.z * Self::CAM_S,
+            w.y * self.cam_s + w.z * self.cam_c,
+            -w.y * self.cam_c + w.z * self.cam_s,
         )
     }
 
-    fn proj(w: Vec3) -> Vec3 {
+    fn proj(&self, w: Vec3) -> Vec3 {
+        let pz = w.z - Self::ORBIT_PIVOT_Z;
         Vec3::new(
             w.x + Self::ORIGIN_X,
-            w.y * Self::CAM_S + w.z * Self::CAM_C + Self::ORIGIN_Y,
-            -w.y * Self::CAM_C + w.z * Self::CAM_S,
+            w.y * self.cam_s + pz * self.cam_c + Self::ORIGIN_Y + Self::ORBIT_PIVOT_Z * Self::CAM_C,
+            -w.y * self.cam_c + pz * self.cam_s,
         )
     }
 
-    fn ground(w: Vec3) -> Vec2 {
+    fn ground(&self, w: Vec3) -> Vec2 {
         Vec2::new(
             w.x + w.z * 0.24 + Self::ORIGIN_X,
             (w.y - w.z * 0.02) * Self::CAM_S + Self::ORIGIN_Y - 1.0,
@@ -174,7 +202,7 @@ impl Rig {
     }
 
     fn flat(&self, p: Vec3) -> Vec2 {
-        let q = Self::proj(self.world(p));
+        let q = self.proj(self.world(p));
         Vec2::new(q.x, q.y)
     }
 
@@ -198,10 +226,10 @@ impl Rig {
     ) {
         let wa = self.world(a);
         let wb = self.world(b);
-        let ga = Self::ground(wa);
-        let gb = Self::ground(wb);
-        let pa = Self::proj(wa);
-        let pb = Self::proj(wb);
+        let ga = self.ground(wa);
+        let gb = self.ground(wb);
+        let pa = self.proj(wa);
+        let pb = self.proj(wb);
         let vd = self.view_dir(up.unwrap_or(Vec3::Z));
         self.o.prims.push(Prim {
             a: Vec4::new(pa.x, pa.y, pa.z, ra),
@@ -212,16 +240,34 @@ impl Rig {
         });
     }
 
-    fn leg(&mut self, root: Vec3, paw: Vec3, front: bool) {
-        let knee = root.lerp(paw, 0.52) + Vec3::new(if front { -2.0 } else { 4.0 }, 0.0, 0.0);
-        let foot = paw + Vec3::new(3.2, 0.0, 0.0);
+    fn leg(&mut self, root: Vec3, paw: Vec3, front: bool, is_cat: bool) {
+        let knee = root.lerp(paw, 0.52) + Vec3::new(if front { -1.5 } else { 4.2 }, 0.0, 0.0);
+        let foot = paw + Vec3::new(if is_cat { 4.0 } else { 3.2 }, 0.0, 0.0);
+        let (r_root, r_knee, r_paw, r_foot, k_root, k_low) = if is_cat {
+            if front {
+                // Dainty slender kitten front legs with cute rounded paws
+                (6.2, 5.1, 4.7, 5.1, 3.6, 2.8)
+            } else {
+                // Soft plump kitten haunch curving into a compact hind paw
+                (8.6, 5.8, 4.9, 5.1, 4.8, 3.0)
+            }
+        } else {
+            (
+                if front { 8.0 } else { 9.4 },
+                6.7,
+                6.0,
+                6.0,
+                6.0,
+                4.0,
+            )
+        };
         self.add(
             root,
-            if front { 8.0 } else { 9.4 },
+            r_root,
             knee,
-            6.7,
+            r_knee,
             if front { Part::Foreleg } else { Part::Hindleg },
-            6.0,
+            k_root,
             None,
             0.0,
             0.5,
@@ -229,17 +275,17 @@ impl Rig {
         );
         self.add(
             knee,
-            6.7,
+            r_knee,
             paw,
-            6.0,
+            r_paw,
             if front { Part::Forelow } else { Part::Hindlow },
-            4.0,
+            k_low,
             None,
             0.5,
             1.0,
             0.0,
         );
-        self.add(paw, 6.2, foot, 6.0, Part::Paw, 2.0, None, 0.0, 1.0, 0.0);
+        self.add(paw, r_paw + 0.2, foot, r_foot, Part::Paw, 1.8, None, 0.0, 1.0, 0.0);
     }
 
     pub fn build(
@@ -251,7 +297,8 @@ impl Rig {
         time: f32,
         shadow: f32,
     ) -> RigFrame {
-        Self::new(pose, heading).run(s, eyes, spinner, time, shadow, None)
+        Self::new(pose, heading, Self::CAM_PITCH_DEFAULT)
+            .run(s, eyes, spinner, time, shadow, None)
     }
 
     pub fn build_with_toy(
@@ -264,7 +311,23 @@ impl Rig {
         shadow: f32,
         toy: Option<(Plaything, f32, f32)>,
     ) -> RigFrame {
-        Self::new(pose, heading).run(s, eyes, spinner, time, shadow, toy)
+        Self::new(pose, heading, Self::CAM_PITCH_DEFAULT)
+            .run(s, eyes, spinner, time, shadow, toy)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_toy_and_pitch(
+        pose: Pose,
+        s: &Style,
+        heading: f32,
+        eyes: EyeMode,
+        spinner: f32,
+        time: f32,
+        shadow: f32,
+        toy: Option<(Plaything, f32, f32)>,
+        cam_pitch: f32,
+    ) -> RigFrame {
+        Self::new(pose, heading, cam_pitch).run(s, eyes, spinner, time, shadow, toy)
     }
 
     fn run(
@@ -276,10 +339,12 @@ impl Rig {
         shadow: f32,
         toy: Option<(Plaything, f32, f32)>,
     ) -> RigFrame {
+        let is_cat = s.animal == Animal::Cat;
         let axis = (self.pose.chest - self.pose.hip).normalize_or_zero();
         let dorsal = (Vec3::new(-axis.z, 0.0, axis.x) + Vec3::new(0.0, 0.0, 0.001)).normalize();
-        let hr = self.pose.hip_r * s.chub;
-        let cr = self.pose.chest_r * s.chub;
+        // Petite cute baby kitten proportions: cozy compact torso with soft fluffy shoulders
+        let hr = self.pose.hip_r * s.chub * if is_cat { 0.93 } else { 1.0 };
+        let cr = self.pose.chest_r * s.chub * if is_cat { 0.90 } else { 1.0 };
         self.add(
             self.pose.hip,
             hr,
@@ -292,6 +357,21 @@ impl Rig {
             1.0,
             0.0,
         );
+        if is_cat {
+            // Soft fluffy kitten chest puff directly below chin tuck
+            self.add(
+                self.pose.chest + Vec3::new(1.8, 0.0, -3.2),
+                cr * 0.80,
+                self.pose.chest + Vec3::new(3.2, 0.0, -5.0),
+                cr * 0.72,
+                Part::Body,
+                5.5,
+                Some(dorsal),
+                0.7,
+                1.0,
+                0.0,
+            );
+        }
 
         let (cyaw, syaw) = (self.pose.head_yaw.cos(), self.pose.head_yaw.sin());
         let (cp, sp) = (self.pose.head_pitch.cos(), self.pose.head_pitch.sin());
@@ -301,16 +381,16 @@ impl Rig {
         let u0 = self.f.cross(l0);
         self.l = l0 * cr2 + u0 * sr;
         self.u = u0 * cr2 - l0 * sr;
-        self.hs = s.head * 1.1;
+        self.hs = s.head * if is_cat { 1.13 } else { 1.1 };
 
-        let neck_end = self.pose.chest.lerp(self.pose.head, 0.6);
+        let neck_end = self.pose.chest.lerp(self.pose.head, if is_cat { 0.54 } else { 0.6 });
         self.add(
             self.pose.chest,
-            cr * 0.92,
+            cr * if is_cat { 0.82 } else { 0.92 },
             neck_end,
-            13.0 * self.hs,
+            (if is_cat { 10.6 } else { 13.0 }) * self.hs,
             Part::Neck,
-            9.0,
+            if is_cat { 5.6 } else { 9.0 },
             Some(dorsal),
             0.0,
             1.0,
@@ -318,18 +398,60 @@ impl Rig {
         );
         let r_head = 19.0 * self.hs;
         let head_u = self.u;
-        self.add(
-            self.h(-1.5, 0.0, 2.0),
-            18.0 * self.hs,
-            self.h(3.0, 0.0, -3.0),
-            16.0 * self.hs,
-            Part::Head,
-            8.0,
-            Some(head_u),
-            0.0,
-            1.0,
-            0.0,
-        );
+        if is_cat {
+            // Adorable real baby kitten head: round domed skull + soft chubby cheeks + subtle delicate kitten snout!
+            self.add(
+                self.h(-2.0, 0.0, 2.2),
+                17.5 * self.hs,
+                self.h(1.6, 0.0, -0.8),
+                16.8 * self.hs,
+                Part::Head,
+                6.0,
+                Some(head_u),
+                0.0,
+                1.0,
+                0.0,
+            );
+            // Soft chubby lower kitten cheeks (gives cute slightly-wider round baby-kitten face!)
+            self.add(
+                self.h(2.2, -5.6, -4.0),
+                12.6 * self.hs,
+                self.h(2.2, 5.6, -4.0),
+                12.6 * self.hs,
+                Part::Head,
+                7.6,
+                Some(head_u),
+                0.2,
+                0.8,
+                0.0,
+            );
+            // Subtle, gentle baby-kitten muzzle slope (NO awkward thumb bump at 3/4 view; sweet kitten profile!)
+            self.add(
+                self.h(7.4, 0.0, -4.8),
+                8.4 * self.hs,
+                self.h(11.4, 0.0, -5.2),
+                6.7 * self.hs,
+                Part::Head,
+                6.2,
+                Some(head_u),
+                0.5,
+                1.0,
+                0.0,
+            );
+        } else {
+            self.add(
+                self.h(-1.5, 0.0, 2.0),
+                18.0 * self.hs,
+                self.h(3.0, 0.0, -3.0),
+                16.0 * self.hs,
+                Part::Head,
+                8.0,
+                Some(head_u),
+                0.0,
+                1.0,
+                0.0,
+            );
+        }
 
         let fox = s.animal == Animal::Fox;
         if fox || s.animal == Animal::Dog {
@@ -441,6 +563,44 @@ impl Rig {
                         side,
                     );
                 }
+                Animal::Cat => {
+                    // Wide-set, softly-rounded triangular baby kitten ears perked slightly FORWARD (crisp from ALL 360°!)
+                    let tall = (18.0 - 5.0 * back) * e * (1.0 - self.pose.tuck * 0.50);
+                    let mid = self.h(
+                        -0.6 - 4.2 * back,
+                        side * (11.8 + 2.0 * back),
+                        10.8 + tall * 0.52,
+                    );
+                    let tip = self.h(
+                        0.4 - 9.0 * back,
+                        side * (14.4 + 4.5 * back),
+                        10.6 + tall,
+                    );
+                    self.add(
+                        self.h(-1.2, side * 8.8, 10.0),
+                        6.8 * self.hs,
+                        mid,
+                        4.8 * self.hs,
+                        Part::Ear,
+                        4.5,
+                        Some(head_f),
+                        0.0,
+                        0.5,
+                        side,
+                    );
+                    self.add(
+                        mid,
+                        4.8 * self.hs,
+                        tip,
+                        (2.1 + self.pose.tuck * 2.0) * self.hs,
+                        Part::Ear,
+                        3.4,
+                        Some(head_f),
+                        0.5,
+                        1.0,
+                        side,
+                    );
+                }
                 _ => {
                     let tall = (24.0 - 6.0 * back) * e * (1.0 - self.pose.tuck * 0.55);
                     let mid = self.h(-2.5 - 4.0 * back, side * (11.0 + 2.0 * back), 9.0 + tall * 0.5);
@@ -473,10 +633,10 @@ impl Rig {
             }
         }
 
-        self.leg(self.pose.chest + Vec3::new(0.0, 6.0, -3.0), self.pose.fl, true);
-        self.leg(self.pose.chest + Vec3::new(0.0, -6.0, -3.0), self.pose.fr, true);
-        self.leg(self.pose.hip + Vec3::new(-1.0, 7.0, -3.0), self.pose.hl, false);
-        self.leg(self.pose.hip + Vec3::new(-1.0, -7.0, -3.0), self.pose.hr, false);
+        self.leg(self.pose.chest + Vec3::new(0.0, 5.8, -3.0), self.pose.fl, true, is_cat);
+        self.leg(self.pose.chest + Vec3::new(0.0, -5.8, -3.0), self.pose.fr, true, is_cat);
+        self.leg(self.pose.hip + Vec3::new(-1.0, 6.8, -3.0), self.pose.hl, false, is_cat);
+        self.leg(self.pose.hip + Vec3::new(-1.0, -6.8, -3.0), self.pose.hr, false, is_cat);
 
         // Tail
         let mut tp = self.pose.hip + self.pose.tail_base;
@@ -503,11 +663,18 @@ impl Rig {
             );
         } else {
             const N: usize = 18;
-            let seg = 60.0 * s.tail * (1.0 - self.pose.tuck * 0.55) / N as f32;
+            let base_len = if is_cat { 50.0 } else { 60.0 };
+            let seg = base_len * s.tail * (1.0 - self.pose.tuck * 0.55) / N as f32;
             let rad = |t: f32| -> f32 {
-                5.2 - 2.2 * t
-                    + (s.fluff - 1.0) * 4.2 * (PI_F32 * (0.12 + t * 0.86).min(1.0)).sin()
-                    + if t == 0.0 { 0.8 } else { 0.0 }
+                if is_cat {
+                    // Plush softly-fluffy kitten tail tapering gracefully to a soft rounded tip
+                    let swell = (PI_F32 * (0.14 + t * 0.80).min(1.0)).sin();
+                    5.6 - 1.9 * t + (s.fluff - 0.72) * 3.0 * swell + if t == 0.0 { 0.9 } else { 0.0 }
+                } else {
+                    5.2 - 2.2 * t
+                        + (s.fluff - 1.0) * 4.2 * (PI_F32 * (0.12 + t * 0.86).min(1.0)).sin()
+                        + if t == 0.0 { 0.8 } else { 0.0 }
+                }
             };
             for i in 0..N {
                 let mut q = tp
@@ -539,272 +706,47 @@ impl Rig {
             }
         }
 
-        // Accessories
-        match s.accessory {
-            Accessory::Collar | Accessory::Bow => {
-                let n = self.pose.chest.lerp(self.pose.head, 0.42);
-                let f = (self.pose.head - self.pose.chest).normalize_or_zero();
-                let fw = (Vec3::new(f.z, 0.0, -f.x) + Vec3::new(0.001, 0.0, 0.0)).normalize();
-                let r = 12.6 * s.chub.max(self.hs);
-                let mut prev = n + fw * (r * 0.9);
-                for i in 1..=10 {
-                    let a = i as f32 / 10.0 * 2.0 * PI_F32;
-                    let q = n + (fw * (a.cos() * 0.9) + Vec3::Y * a.sin()) * r;
-                    self.add(prev, 2.6, q, 2.6, Part::Acc, 0.0, None, 0.0, 1.0, 0.0);
-                    prev = q;
-                }
-                let c = n + fw * (r + 2.5) - f;
-                if s.accessory == Accessory::Collar {
-                    self.add(
-                        c - f * 2.5,
-                        4.0,
-                        c - f * 3.0,
-                        4.0,
-                        Part::White,
-                        0.0,
-                        None,
-                        0.0,
-                        1.0,
-                        0.0,
-                    );
-                } else {
-                    for y in [1.0_f32, -1.0] {
-                        self.add(
-                            c + Vec3::new(0.0, y, 0.0),
-                            1.6,
-                            c + Vec3::new(0.0, y * 8.5, 0.0) + f * 0.5,
-                            5.0,
-                            Part::Acc,
-                            0.0,
-                            None,
-                            0.0,
-                            1.0,
-                            0.0,
-                        );
-                    }
-                    self.add(
-                        c + fw * 2.0,
-                        2.6,
-                        c + fw * 2.0,
-                        2.5,
-                        Part::White,
-                        0.0,
-                        None,
-                        0.0,
-                        1.0,
-                        0.0,
-                    );
-                }
-            }
-            Accessory::Kopiah => {
-                // Indonesian black velvet Kopiah / Peci sitting neatly on top of the head
-                let r_bot = 10.5 * self.hs;
-                let r_top = 9.4 * self.hs;
-                self.add(
-                    self.h(-3.2, 0.0, 14.5),
-                    r_bot,
-                    self.h(2.2, 0.0, 14.5),
-                    r_bot,
-                    Part::Acc,
-                    2.0,
-                    None,
-                    0.0,
-                    1.0,
-                    0.0,
-                );
-                self.add(
-                    self.h(-2.8, 0.0, 21.5),
-                    r_top,
-                    self.h(1.8, 0.0, 21.5),
-                    r_top,
-                    Part::Acc,
-                    2.0,
-                    None,
-                    0.0,
-                    1.0,
-                    0.0,
-                );
-                self.add(
-                    self.h(-0.5, 0.0, 14.5),
-                    r_bot,
-                    self.h(-0.5, 0.0, 21.5),
-                    r_top,
-                    Part::Acc,
-                    3.0,
-                    None,
-                    0.0,
-                    1.0,
-                    0.0,
-                );
-            }
-            Accessory::Cape => {
-                let back = (self.pose.hip - self.pose.chest).normalize_or_zero();
-                let n = self.pose.chest.lerp(self.pose.head, 0.32);
-                let stride = ((self.pose.fl.x - 13.0).abs() * 0.025).clamp(0.0, 0.55);
-                let wind = (self.pose.lift * 0.055 + self.pose.squash.abs() * 2.4 + stride).clamp(0.12, 1.0);
-                let sitting = if self.pose.hip.z < 21.0 { 1.0 } else { 0.0 };
-                let sway = self.pose.head_yaw * 3.5;
+        // Accessories: encode active 4-slot 3D analytical SDF IDs & independent colors into Uniforms!
+        // Rendered directly in cat.wgsl with true 3D raymarching & per-pixel Z-depth occlusion.
+        let worn_accessories = s.effective_accessories();
+        let default_acc_vec = Style::hex_vec(&s.accessory_color);
+        let mut acc_neck_col = default_acc_vec;
+        let mut acc_head_col = default_acc_vec;
+        let mut acc_face_col = default_acc_vec;
+        let mut acc_back_col = default_acc_vec;
+        let mut head_acc_id = 0.0_f32;
+        let mut face_acc_id = 0.0_f32;
+        let mut neck_acc_id = 0.0_f32;
+        let mut back_acc_id = 0.0_f32;
 
-                // 5 overlapping cloth strips + continuous horizontal hem (19 prims total)
-                let mut prev_d: Option<Vec3> = None;
-                for i in 0..5 {
-                    let y = -1.0 + (i as f32 / 2.0);
-                    let edge = y.abs();
-                    let hem_len = 1.0 + (1.0 - edge) * 0.16;
-                    let freq = 4.5 + 11.0 * wind;
-                    let amp = 0.8 + 4.4 * wind;
-                    let w1 = (time * freq - 0.6 + y * 0.35).sin() * amp * 0.35;
-                    let w2 = (time * freq - 1.5 + y * 0.35).sin() * amp * 0.75;
-                    let w3 = (time * freq - 2.4 + y * 0.35).sin() * amp * 1.1;
-
-                    let a = n + Vec3::new(-2.5, y * 6.5, 2.8);
-                    let b = self.pose.chest.lerp(self.pose.hip, 0.52)
-                        + dorsal * (hr * 0.82 + 2.0 + 4.5 * wind)
-                        + back * (2.0 + 3.0 * wind)
-                        + Vec3::new(0.0, y * 9.5 + sway * 0.3, w1);
-                    let mut c = self.pose.hip
-                        + dorsal * (hr * 0.85 + 2.0 + 8.0 * wind - sitting * 2.5)
-                        + back * (7.0 + 11.0 * wind) * hem_len
-                        + Vec3::new(0.0, y * 11.0 + sway * 0.7, w2);
-                    let mut d = c
-                        + back * (8.0 + 13.0 * wind) * hem_len
-                        + Vec3::new(0.0, y * 2.0 + sway * 0.5, (-4.5 + 10.0 * wind) + w3);
-                    if !self.rolling {
-                        let min_back_z = (self.pose.hip.z + hr * 0.25).max(8.0);
-                        c.z = c.z.max(min_back_z);
-                        d.z = d.z.max((self.pose.hip.z - 3.0).max(6.0));
-                    }
-                    let r_scale = 1.0 - edge * 0.12;
-                    self.add(a, 4.2 * r_scale, b, 4.7 * r_scale, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
-                    self.add(b, 4.7 * r_scale, c, 5.0 * r_scale, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
-                    self.add(c, 5.0 * r_scale, d, 4.0 * r_scale, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
-                    if let Some(pd) = prev_d {
-                        self.add(pd, 4.0, d, 4.0, Part::Acc, 2.5, None, 0.0, 1.0, 0.0);
-                    }
-                    prev_d = Some(d);
-                }
-                let f = (self.pose.head - self.pose.chest).normalize_or_zero();
-                let fw = (Vec3::new(f.z, 0.0, -f.x) + Vec3::new(0.001, 0.0, 0.0)).normalize();
-                let r = 12.4 * s.chub.max(self.hs);
-                let o = self.pose.chest.lerp(self.pose.head, 0.4);
-                let mut prev = o + fw * (r * 0.9);
-                for i in 1..=10 {
-                    let g = i as f32 / 10.0 * 2.0 * PI_F32;
-                    let q = o + (fw * (g.cos() * 0.9) + Vec3::Y * g.sin()) * r;
-                    self.add(prev, 2.8, q, 2.8, Part::Acc, 0.0, None, 0.0, 1.0, 0.0);
-                    prev = q;
-                }
+        for item in &worn_accessories {
+            let clean = item.color.trim();
+            let eff_hex = if clean.is_empty() || clean.eq_ignore_ascii_case("auto") {
+                item.kind.default_color_hex()
+            } else {
+                clean
+            };
+            let item_col = Style::hex_vec(eff_hex);
+            match item.kind {
+                Accessory::Kopiah => { head_acc_id = 1.0; acc_head_col = item_col; }
+                Accessory::Cap => { head_acc_id = 2.0; acc_head_col = item_col; }
+                Accessory::Cowboy => { head_acc_id = 3.0; acc_head_col = item_col; }
+                Accessory::Crown => { head_acc_id = 4.0; acc_head_col = item_col; }
+                Accessory::Beanie => { head_acc_id = 5.0; acc_head_col = item_col; }
+                Accessory::Headphone => { head_acc_id = 6.0; acc_head_col = item_col; }
+                Accessory::GlassesRound => { face_acc_id = 1.0; acc_face_col = item_col; }
+                Accessory::GlassesSquare => { face_acc_id = 2.0; acc_face_col = item_col; }
+                Accessory::GlassesShades => { face_acc_id = 3.0; acc_face_col = item_col; }
+                Accessory::GlassesHeart => { face_acc_id = 4.0; acc_face_col = item_col; }
+                Accessory::Bow => { neck_acc_id = 1.0; acc_neck_col = item_col; }
+                Accessory::Tie => { neck_acc_id = 2.0; acc_neck_col = item_col; }
+                Accessory::Collar => { neck_acc_id = 3.0; acc_neck_col = item_col; }
+                Accessory::Scarf => { neck_acc_id = 4.0; acc_neck_col = item_col; }
+                Accessory::Cape => { back_acc_id = 1.0; acc_back_col = item_col; }
+                Accessory::Wings => { back_acc_id = 2.0; acc_back_col = item_col; }
+                Accessory::Backpack => { back_acc_id = 3.0; acc_back_col = item_col; }
+                Accessory::Orange | Accessory::None => {}
             }
-            Accessory::Orange => {
-                // Cute tangerine / jeruk sitting on top of the Capybara's head
-                self.add(
-                    self.h(1.0, 0.0, 19.5),
-                    6.5 * self.hs,
-                    self.h(1.0, 0.0, 21.0),
-                    6.2 * self.hs,
-                    Part::Acc,
-                    1.0,
-                    None,
-                    0.0,
-                    1.0,
-                    0.0,
-                );
-                // Tiny stem on top
-                self.add(
-                    self.h(1.0, 0.0, 26.0),
-                    1.4 * self.hs,
-                    self.h(2.5, 2.0, 28.5),
-                    1.8 * self.hs,
-                    Part::White,
-                    0.0,
-                    None,
-                    0.0,
-                    1.0,
-                    0.0,
-                );
-            }
-            Accessory::Glasses => {
-                // Cute round glasses frames around the eyes
-                for side in [1.0_f32, -1.0] {
-                    let center = self.h(18.6, side * 7.8, 0.5);
-                    let mut prev = center + self.u * 4.7 * self.hs;
-                    for i in 1..=12 {
-                        let a = i as f32 / 12.0 * 2.0 * PI_F32;
-                        let q = center + (self.u * a.cos() + self.l * a.sin()) * 4.7 * self.hs;
-                        self.add(prev, 1.25 * self.hs, q, 1.25 * self.hs, Part::Acc, 0.0, None, 0.0, 1.0, 0.0);
-                        prev = q;
-                    }
-                    // Temple arm going back toward the ear
-                    self.add(
-                        center + self.l * side * 4.6 * self.hs,
-                        1.05 * self.hs,
-                        self.h(2.5, side * 16.5, 2.0),
-                        1.05 * self.hs,
-                        Part::Acc,
-                        0.0,
-                        None,
-                        0.0,
-                        1.0,
-                        0.0,
-                    );
-                }
-                // Nose bridge
-                self.add(
-                    self.h(18.8, 3.2, 0.8),
-                    1.2 * self.hs,
-                    self.h(18.8, -3.2, 0.8),
-                    1.2 * self.hs,
-                    Part::Acc,
-                    0.0,
-                    None,
-                    0.0,
-                    1.0,
-                    0.0,
-                );
-            }
-            Accessory::Crown => {
-                // Royal crown sitting on top of the head
-                let base_z = 16.5;
-                let mut prev = self.h(0.5, 7.5, base_z);
-                for i in 1..=8 {
-                    let a = i as f32 / 8.0 * 2.0 * PI_F32;
-                    let q = self.h(0.5 + 7.5 * a.sin(), 7.5 * a.cos(), base_z);
-                    self.add(prev, 2.1 * self.hs, q, 2.1 * self.hs, Part::Acc, 0.0, None, 0.0, 1.0, 0.0);
-                    prev = q;
-                }
-                for (df, dl) in [(5.5, 0.0), (-5.5, 0.0), (0.0, 6.2), (0.0, -6.2), (4.0, 4.4), (4.0, -4.4)] {
-                    self.add(
-                        self.h(0.5 + df * 0.8, dl * 0.8, base_z),
-                        2.0 * self.hs,
-                        self.h(0.5 + df, dl, base_z + 7.5),
-                        1.3 * self.hs,
-                        Part::Acc,
-                        0.0,
-                        None,
-                        0.0,
-                        1.0,
-                        0.0,
-                    );
-                }
-            }
-            Accessory::Scarf => {
-                // Cozy neck scarf with hanging tail
-                let n = self.pose.chest.lerp(self.pose.head, 0.42);
-                let f = (self.pose.head - self.pose.chest).normalize_or_zero();
-                let fw = (Vec3::new(f.z, 0.0, -f.x) + Vec3::new(0.001, 0.0, 0.0)).normalize();
-                let r = 13.5 * s.chub.max(self.hs);
-                let mut prev = n + fw * (r * 0.9);
-                for i in 1..=10 {
-                    let a = i as f32 / 10.0 * 2.0 * PI_F32;
-                    let q = n + (fw * (a.cos() * 0.9) + Vec3::Y * a.sin()) * r;
-                    self.add(prev, 4.2, q, 4.2, Part::Acc, 1.0, None, 0.0, 1.0, 0.0);
-                    prev = q;
-                }
-                let knot = n + fw * (r + 1.5) + Vec3::new(0.0, 3.0, -1.0);
-                let tail_end = knot + Vec3::new(5.0, 5.5, -14.0 + (time * 3.0).sin() * 1.5);
-                self.add(knot, 4.2, tail_end, 3.4, Part::Acc, 1.0, None, 0.0, 1.0, 0.0);
-            }
-            Accessory::None => {}
         }
 
         let mut toy_kind = 0.0_f32;
@@ -845,7 +787,7 @@ impl Rig {
                         self.add(p - fwd * 5.0, 2.2 * k, p - fwd * 10.5 + up * 3.5, 3.2 * k, Part::ToyB, 1.0, None, 0.0, 1.0, 0.0);
                         self.add(p - fwd * 5.0, 2.2 * k, p - fwd * 10.5 - up * 3.0, 3.0 * k, Part::ToyB, 1.0, None, 0.0, 1.0, 0.0);
                     }
-                _ => {
+                    _ => {
                         // Yarn ball + trailing thread
                         self.add(p, 8.8 * k, p + Vec3::new(0.2, 0.2, 0.2), 8.8 * k, Part::ToyA, 0.0, None, 0.0, 1.0, 0.0);
                         self.add(p + Vec3::new(-4.0, 3.0, -4.0), 1.6 * k, p + Vec3::new(-14.0, 6.0, -7.0), 1.4 * k, Part::ToyB, 0.0, None, 0.0, 1.0, 0.0);
@@ -854,22 +796,51 @@ impl Rig {
             }
         }
 
-        let hc = Self::proj(self.world(self.h(1.2, 0.0, 0.0)));
+        let hc = self.proj(self.world(self.h(1.2, 0.0, 0.0)));
+        // Orthonormal 3D Neck coordinate frame (centered at collar ring around throat)
+        let neck_pos = self.pose.chest.lerp(self.pose.head, 0.42);
+        let neck_u_raw = (self.pose.head - self.pose.chest).normalize_or_zero();
+        let neck_u_dir = if neck_u_raw.length_squared() > 0.01 { neck_u_raw } else { Vec3::Z };
+        let neck_l_dir = Vec3::Y;
+        let neck_f_dir = neck_l_dir.cross(neck_u_dir).normalize_or_zero();
+        let nc = self.proj(self.world(neck_pos));
+        let neck_scale = s.chub.max(self.hs);
+        let wind = (self.pose.lift * 0.08 + self.pose.squash.abs() * 3.0).clamp(0.15, 1.0);
+
+        // Orthonormal 3D Back coordinate frame (centered on mid-spine)
+        let back_pos = self.pose.chest.lerp(self.pose.hip, 0.45);
+        let back_f_raw = (self.pose.chest - self.pose.hip).normalize_or_zero();
+        let back_f_dir = if back_f_raw.length_squared() > 0.01 { back_f_raw } else { Vec3::X };
+        let back_l_dir = Vec3::Y;
+        let back_u_dir = back_f_dir.cross(back_l_dir).normalize_or_zero();
+        let bc = self.proj(self.world(back_pos));
+
         let fur = Style::hex_vec(&s.fur);
         let lum = fur.x * 0.3 + fur.y * 0.59 + fur.z * 0.11;
         let line_ch = |x: f32| if lum < 0.25 { x + (1.0 - x) * 0.26 } else { x * 0.72 };
 
         self.o.u.head_c = Vec4::new(hc.x, hc.y, hc.z, r_head);
-        self.o.u.head_f = Vec4::from((self.view_dir(self.f), 0.0));
-        self.o.u.head_l = Vec4::from((self.view_dir(self.l), 0.0));
-        self.o.u.head_u = Vec4::from((self.view_dir(self.u), 0.0));
+        self.o.u.head_f = Vec4::from((self.view_dir(self.f), head_acc_id));
+        self.o.u.head_l = Vec4::from((self.view_dir(self.l), face_acc_id));
+        self.o.u.head_u = Vec4::from((self.view_dir(self.u), neck_acc_id));
+        self.o.u.neck_c = Vec4::new(nc.x, nc.y, nc.z, neck_scale);
+        self.o.u.neck_f = Vec4::from((self.view_dir(neck_f_dir), back_acc_id));
+        self.o.u.neck_l = Vec4::from((self.view_dir(neck_l_dir), self.hs));
+        self.o.u.neck_u = Vec4::from((self.view_dir(neck_u_dir), wind));
+        self.o.u.back_c = Vec4::new(bc.x, bc.y, bc.z, hr);
+        self.o.u.back_f = Vec4::from((self.view_dir(back_f_dir), 0.0));
+        self.o.u.back_l = Vec4::from((self.view_dir(back_l_dir), 0.0));
+        self.o.u.back_u = Vec4::from((self.view_dir(back_u_dir), 0.0));
         self.o.u.fur = fur;
         self.o.u.fur2 = Style::hex_vec(&s.fur2);
         self.o.u.eye = Style::hex_vec(&s.eye);
         self.o.u.pupil = Style::hex_vec(&s.pupil);
         self.o.u.outline = Style::hex_vec(&s.outline);
         self.o.u.inner = Style::hex_vec(&s.inner);
-        self.o.u.acc = Style::hex_vec(&s.accessory_color);
+        self.o.u.acc = acc_neck_col;
+        self.o.u.acc_head = acc_head_col;
+        self.o.u.acc_face = acc_face_col;
+        self.o.u.acc_back = acc_back_col;
         self.o.u.line = Vec4::new(line_ch(fur.x), line_ch(fur.y), line_ch(fur.z), 1.0);
         self.o.u.p1 = Vec4::new(
             s.pattern as i32 as f32,
@@ -883,7 +854,14 @@ impl Rig {
             if s.nose { 1.0 } else { 0.0 },
             s.eye_size,
         );
-        self.o.u.p3 = Vec4::new(0.17 * shadow, s.pupil_size, s.animal as i32 as f32, toy_kind);
+        let shadow_tilt_fade =
+            (1.0 - ((self.cam_pitch - Self::CAM_PITCH_DEFAULT).abs() / 0.55)).clamp(0.0, 1.0);
+        self.o.u.p3 = Vec4::new(
+            0.17 * shadow * shadow_tilt_fade,
+            s.pupil_size,
+            s.animal as i32 as f32,
+            toy_kind,
+        );
         self.o.u.view.z = self.o.prims.len() as f32;
         self.o.u.view.w = time;
         self.o.head = Vec2::new(hc.x, hc.y);

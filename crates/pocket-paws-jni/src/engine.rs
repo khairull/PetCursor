@@ -113,6 +113,7 @@ pub struct MobilePetEngine {
     /// v1.1 Toys & Powers
     powers: Powers,
     active_power: Power,
+    power_color_tint: Option<Vec4>,
     toy_choice: Plaything,
     power_burst_pending: bool,
     preview_burst_timer: f32,
@@ -128,6 +129,11 @@ pub struct MobilePetEngine {
 
     /// Preview mode (used in Studio live preview; disables screen roaming)
     pub preview_mode: bool,
+    /// Interactive 360° yaw & vertical pitch orbit angles for Studio preview
+    pub preview_yaw: f32,
+    pub preview_pitch: f32,
+    /// Optional locked continuous action in Studio preview (e.g. Sleep, Walk, Run, Roll, Sit, Play)
+    pub preview_act_lock: Option<Act>,
 }
 
 impl MobilePetEngine {
@@ -189,6 +195,7 @@ impl MobilePetEngine {
             shake_timer: 0.0,
             powers: Powers::new(),
             active_power: Power::None,
+            power_color_tint: None,
             toy_choice: Plaything::Yarn,
             power_burst_pending: false,
             preview_burst_timer: 0.0,
@@ -198,7 +205,62 @@ impl MobilePetEngine {
             pet_sound_cooldown: 0.0,
             pet_stroke_count: 0,
             preview_mode: false,
+            preview_yaw: -0.85,
+            preview_pitch: Rig::CAM_PITCH_DEFAULT,
+            preview_act_lock: None,
         }
+    }
+
+    pub fn trigger_preview_action(&mut self, action: &str) {
+        let lower = action.trim().to_ascii_lowercase();
+        let (act, is_looping, sound) = match lower.as_str() {
+            "sit" | "idle" => (Act::Sit, true, SoundCue::None),
+            "sleep" => (Act::Sleep, true, SoundCue::None),
+            "walk" => (Act::Walk, true, SoundCue::None),
+            "run" => (Act::Run, true, SoundCue::None),
+            "roll" | "salto" => (Act::Roll, true, SoundCue::Roll),
+            "play" => (Act::Play, true, SoundCue::Tap),
+            "jump" | "lompat" => (Act::Jump, false, SoundCue::Tap),
+            "startle" | "kaget" => (Act::Startle, false, SoundCue::Tap),
+            "sneeze" | "bersin" => (Act::Sneeze, false, SoundCue::Tap),
+            "stretch" | "geliat" => (Act::Stretch, false, SoundCue::None),
+            "meow" => (Act::Meow, false, SoundCue::Meow),
+            "pet" | "manja" => (Act::Pet, false, SoundCue::Purr),
+            "dizzy" | "pusing" => (Act::Dizzy, false, SoundCue::Dizzy),
+            "angry" | "marah" => (Act::Angry, false, SoundCue::Meow),
+            "fall" | "rebahan" => (Act::Fall, false, SoundCue::Fall),
+            _ => (Act::Sit, true, SoundCue::None),
+        };
+        self.anim.gait = match act {
+            Act::Run => 2.75,
+            Act::Walk => 1.55,
+            Act::Roll => 1.8,
+            _ => 1.3,
+        };
+        if act == Act::Roll {
+            self.anim.roll_speed = 6.2;
+        }
+        self.preview_act_lock = if is_looping { Some(act) } else { None };
+        self.anim.play(act, true);
+        if sound != SoundCue::None {
+            self.pending_cue = sound;
+        }
+        if self.active_power != Power::None {
+            self.power_burst_pending = true;
+        }
+    }
+
+    pub fn orbit_preview(&mut self, delta_yaw: f32, delta_pitch: f32) {
+        if !delta_yaw.is_finite() || !delta_pitch.is_finite() {
+            return;
+        }
+        self.preview_yaw = wrap_angle(self.preview_yaw + delta_yaw);
+        self.preview_pitch = (self.preview_pitch + delta_pitch).clamp(-1.42, 1.42);
+    }
+
+    pub fn reset_preview_orbit(&mut self) {
+        self.preview_yaw = -0.85;
+        self.preview_pitch = Rig::CAM_PITCH_DEFAULT;
     }
 
     pub fn update_screen(
@@ -301,6 +363,23 @@ impl MobilePetEngine {
         }
     }
 
+    /// Sets an optional custom hex color (`"RRGGBB"` or `"#RRGGBB"`) to tint all GPU power sparks.
+    /// Pass `""` or `"auto"` to use each power's built-in palette.
+    pub fn set_power_color(&mut self, hex: &str) {
+        let clean = hex.trim().trim_start_matches('#');
+        let next = if clean.is_empty() || clean.eq_ignore_ascii_case("auto") || clean.len() < 6 {
+            None
+        } else {
+            Some(Style::hex_vec(clean))
+        };
+        if next != self.power_color_tint {
+            self.power_color_tint = next;
+            if self.active_power != Power::None {
+                self.power_burst_pending = true;
+            }
+        }
+    }
+
     /// Triggered by accelerometer shake (v1.1): pet tumbles playfully with roll sound!
     pub fn on_shake(&mut self) {
         if self.dragging || self.should_hide() || self.shake_timer > 0.0 {
@@ -386,7 +465,11 @@ impl MobilePetEngine {
     }
 
     pub fn set_pet_size(&mut self, size: f32) {
-        self.pet_size = size.clamp(0.55, 1.8);
+        self.pet_size = if self.preview_mode {
+            size.clamp(0.65, 2.8)
+        } else {
+            size.clamp(0.55, 1.8)
+        };
         self.clamp_position();
     }
 
@@ -704,15 +787,20 @@ impl MobilePetEngine {
 
         if self.preview_mode {
             if self.anim.finished() {
-                if self.toy_choice != Plaything::None {
+                if let Some(locked) = self.preview_act_lock {
+                    self.anim.play(locked, false);
+                } else if self.toy_choice != Plaything::None {
                     self.anim.play(Act::Play, false);
                 } else {
-                    self.anim.play(Act::Idle, false);
+                    self.anim.play(Act::Sit, false);
                 }
-            } else if self.toy_choice != Plaything::None && self.anim.act == Act::Idle {
+            } else if self.preview_act_lock.is_none()
+                && self.toy_choice != Plaything::None
+                && self.anim.act == Act::Idle
+            {
                 self.anim.play(Act::Play, true);
             }
-            self.anim.heading = -0.85;
+            self.anim.heading = self.preview_yaw;
             self.anim.step(dt);
             let z = self.render_scale();
             let (win_w_px, win_h_px) = self.canvas_size_px();
@@ -1131,7 +1219,25 @@ impl MobilePetEngine {
             drift,
             quiet,
         );
-        let sparks = self.powers.sparks(&self.style, 1.0);
+        let mut sparks = self.powers.sparks(&self.style, 1.0);
+        if let Some(tint) = self.power_color_tint {
+            let tint_rgb = tint.truncate();
+            for sp in &mut sparks {
+                let lum = (sp.color.x * 0.299 + sp.color.y * 0.587 + sp.color.z * 0.114).clamp(0.0, 1.0);
+                let kind = sp.shape.z.round() as i32;
+                let rgb = if kind == 7 {
+                    // Glow::Core stays bright glowing white-tinted center
+                    tint_rgb.lerp(glam::Vec3::ONE, 0.72)
+                } else {
+                    let bright = 0.42 + lum * 0.78;
+                    let hi = (lum - 0.82).max(0.0) * 1.1;
+                    (tint_rgb * bright + glam::Vec3::splat(hi)).clamp(glam::Vec3::ZERO, glam::Vec3::ONE)
+                };
+                sp.color.x = rgb.x;
+                sp.color.y = rgb.y;
+                sp.color.z = rgb.z;
+            }
+        }
         let view = Vec4::new(0.0, 0.0, Rig::CANVAS_W, Rig::CANVAS_H);
         (sparks, view)
     }
@@ -1148,7 +1254,12 @@ impl MobilePetEngine {
         } else {
             -1.0
         };
-        Rig::build_with_toy(
+        let cam_pitch = if self.preview_mode {
+            self.preview_pitch
+        } else {
+            Rig::CAM_PITCH_DEFAULT
+        };
+        Rig::build_with_toy_and_pitch(
             self.anim.pose,
             &self.style,
             self.anim.heading,
@@ -1157,6 +1268,7 @@ impl MobilePetEngine {
             self.anim.time,
             shadow,
             toy,
+            cam_pitch,
         )
     }
 }
@@ -1427,5 +1539,119 @@ mod tests {
             }
         }
         assert!(saw_angry, "pet should become Angry right after wall-bonk Dizzy");
+    }
+
+    #[test]
+    fn custom_power_color_tints_emitted_sparks() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        engine.set_power("stars");
+        engine.set_power_color("4CC9F0"); // Electric cyan
+        let out = engine.step(0.05);
+        assert!(!out.sparks.is_empty());
+        // Cyan has strong blue > red
+        assert!(out.sparks.iter().any(|s| s.color.z > s.color.x + 0.25));
+    }
+
+    #[test]
+    fn multi_slot_accessories_combine_with_independent_colors_and_dedupe_same_slot() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        let mut style = Style::default();
+        style.accessories = vec![
+            cat_core::AccessoryItem { kind: cat_core::Accessory::Collar, color: "FF0000".into() },
+            cat_core::AccessoryItem { kind: cat_core::Accessory::Tie, color: "00FF00".into() }, // replaces Collar on neck slot
+            cat_core::AccessoryItem { kind: cat_core::Accessory::Kopiah, color: "1E2229".into() },
+            cat_core::AccessoryItem { kind: cat_core::Accessory::Cowboy, color: "8A5E3B".into() }, // replaces Kopiah on head slot
+            cat_core::AccessoryItem { kind: cat_core::Accessory::GlassesHeart, color: "FFD166".into() },
+            cat_core::AccessoryItem { kind: cat_core::Accessory::Cape, color: "3B82F6".into() },
+        ];
+        let eff = style.effective_accessories();
+        assert_eq!(eff.len(), 4);
+        assert_eq!(eff[0].kind, cat_core::Accessory::Tie);
+        assert_eq!(eff[1].kind, cat_core::Accessory::Cowboy);
+        assert_eq!(eff[2].kind, cat_core::Accessory::GlassesHeart);
+        assert_eq!(eff[3].kind, cat_core::Accessory::Cape);
+
+        let json = serde_json::to_string(&style).unwrap();
+        assert!(engine.set_style_json(&json));
+        let out = engine.step(0.05);
+        // Each slot carries its own independent uniform color & stays within 160-prim budget!
+        assert!(out.rig.prims.len() <= 160, "prims={}", out.rig.prims.len());
+        assert!(out.rig.u.acc.y > 0.9);      // Green Tie (neck)
+        assert!(out.rig.u.acc_head.x > 0.4); // Brown Cowboy (head)
+        assert!(out.rig.u.acc_face.x > 0.9); // Gold Heart Glasses (face)
+        assert!(out.rig.u.acc_back.z > 0.9); // Blue Thin Cape (back)
+    }
+
+    #[test]
+    fn preview_orbit_rotates_360_yaw_and_clamps_vertical_pitch() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        engine.preview_mode = true;
+        let base_out = engine.step(0.02);
+        let base_head_fx = base_out.rig.u.head_f.x;
+        let base_head_uy = base_out.rig.u.head_u.y;
+
+        // Spin 180° horizontally and tilt overhead (+pitch)
+        engine.orbit_preview(std::f32::consts::PI, 0.95);
+        let top_out = engine.step(0.02);
+        assert!(engine.preview_pitch > 1.3 && engine.preview_pitch <= 1.42);
+        // 180° yaw flips forward X direction, and top-down pitch foreshortens vertical up Y
+        assert!(top_out.rig.u.head_f.x * base_head_fx < 0.0);
+        assert!(top_out.rig.u.head_u.y.abs() < base_head_uy.abs());
+
+        // Tilt underneath (-pitch) and clamp safely
+        engine.orbit_preview(0.0, -5.0);
+        assert!((engine.preview_pitch - (-1.42)).abs() < 1e-4);
+
+        // Reset restores default 3/4 view cleanly
+        engine.reset_preview_orbit();
+        assert!((engine.preview_yaw - (-0.85)).abs() < 1e-4);
+        assert!((engine.preview_pitch - Rig::CAM_PITCH_DEFAULT).abs() < 1e-4);
+    }
+
+    #[test]
+    fn preview_actions_play_sleep_jump_roll_startle_and_sneeze() {
+        let mut engine = MobilePetEngine::new(412.0, 915.0, 2.625);
+        engine.preview_mode = true;
+
+        // Continuous Sleep stays asleep across frames
+        engine.trigger_preview_action("sleep");
+        for _ in 0..30 {
+            let out = engine.step(0.05);
+            assert!(out.rig.prims.len() <= 160);
+        }
+        assert_eq!(engine.anim.act, Act::Sleep);
+        assert_eq!(engine.anim.eyes(), cat_core::EyeMode::Closed);
+
+        // Continuous Roll (Salto) spins smoothly
+        engine.trigger_preview_action("roll");
+        for _ in 0..10 {
+            engine.step(0.05);
+        }
+        assert_eq!(engine.anim.act, Act::Roll);
+        assert!(engine.anim.pose.roll_y.abs() > 0.5);
+
+        // Jump lifts off ground mid-arc
+        engine.trigger_preview_action("jump");
+        for _ in 0..10 {
+            engine.step(0.05);
+        }
+        assert_eq!(engine.anim.act, Act::Jump);
+        assert!(engine.anim.pose.lift > 15.0);
+
+        // Startle jumps & arches with pinned ears
+        engine.trigger_preview_action("startle");
+        for _ in 0..5 {
+            engine.step(0.05);
+        }
+        assert_eq!(engine.anim.act, Act::Startle);
+        assert!(engine.anim.pose.lift > 10.0);
+
+        // Sneeze closes eyes during wind-up & whips forward at peak
+        engine.trigger_preview_action("sneeze");
+        for _ in 0..16 {
+            engine.step(0.05);
+        }
+        assert_eq!(engine.anim.act, Act::Sneeze);
+        assert_eq!(engine.anim.eyes(), cat_core::EyeMode::Closed);
     }
 }

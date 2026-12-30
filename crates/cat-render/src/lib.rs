@@ -2,17 +2,15 @@ use bytemuck::bytes_of;
 use cat_core::{Prim, RigFrame, Spark, Uniforms};
 use glam::Vec4;
 use std::borrow::Cow;
-use std::sync::Mutex;
 
 const MAX_SPARKS: usize = 512;
+const MAX_PRIMS: usize = 160;
 
-struct OffscreenTarget {
-    width: u32,
-    height: u32,
-    bytes_per_row: u32,
-    tex: wgpu::Texture,
-    view: wgpu::TextureView,
-    staging: wgpu::Buffer,
+struct SparkResources {
+    pipeline: wgpu::RenderPipeline,
+    buf: wgpu::Buffer,
+    view_buf: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
 }
 
 pub struct CatRenderer {
@@ -22,12 +20,8 @@ pub struct CatRenderer {
     uniform_buf: wgpu::Buffer,
     prim_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    spark_pipeline: wgpu::RenderPipeline,
-    spark_buf: wgpu::Buffer,
-    spark_view_buf: wgpu::Buffer,
-    spark_bind_group: wgpu::BindGroup,
+    sparks: Option<SparkResources>,
     format: wgpu::TextureFormat,
-    offscreen: Mutex<Option<OffscreenTarget>>,
 }
 
 impl CatRenderer {
@@ -74,7 +68,7 @@ impl CatRenderer {
 
         let prim_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cat_prims"),
-            size: (std::mem::size_of::<Prim>() * 100) as u64,
+            size: (std::mem::size_of::<Prim>() * MAX_PRIMS) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -152,100 +146,111 @@ impl CatRenderer {
             cache: None,
         });
 
-        let spark_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("spark.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("spark.wgsl"))),
-        });
+        let sparks = if device.limits().max_storage_buffers_per_shader_stage > 0 {
+            let spark_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("spark.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("spark.wgsl"))),
+            });
 
-        let spark_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("spark_buf"),
-            size: (std::mem::size_of::<Spark>() * MAX_SPARKS) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+            let spark_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spark_buf"),
+                size: (std::mem::size_of::<Spark>() * MAX_SPARKS) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
 
-        let spark_view_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("spark_view"),
-            size: std::mem::size_of::<Vec4>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+            let spark_view_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spark_view"),
+                size: std::mem::size_of::<Vec4>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
 
-        let spark_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("spark_bgl"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+            let spark_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("spark_bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-            ],
-        });
+                ],
+            });
 
-        let spark_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("spark_bg"),
-            layout: &spark_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: spark_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: spark_view_buf.as_entire_binding(),
-                },
-            ],
-        });
+            let spark_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("spark_bg"),
+                layout: &spark_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: spark_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: spark_view_buf.as_entire_binding(),
+                    },
+                ],
+            });
 
-        let spark_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("spark_pipeline_layout"),
-            bind_group_layouts: &[&spark_bgl],
-            push_constant_ranges: &[],
-        });
+            let spark_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("spark_pipeline_layout"),
+                bind_group_layouts: &[&spark_bgl],
+                push_constant_ranges: &[],
+            });
 
-        let spark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("spark_pipeline"),
-            layout: Some(&spark_layout),
-            vertex: wgpu::VertexState {
-                module: &spark_shader,
-                entry_point: Some("vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &spark_shader,
-                entry_point: Some("fs"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+            let spark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("spark_pipeline"),
+                layout: Some(&spark_layout),
+                vertex: wgpu::VertexState {
+                    module: &spark_shader,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &spark_shader,
+                    entry_point: Some("fs"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+            Some(SparkResources {
+                pipeline: spark_pipeline,
+                buf: spark_buf,
+                view_buf: spark_view_buf,
+                bind_group: spark_bind_group,
+            })
+        } else {
+            None
+        };
 
         Self {
             device,
@@ -254,12 +259,8 @@ impl CatRenderer {
             uniform_buf,
             prim_buf,
             bind_group,
-            spark_pipeline,
-            spark_buf,
-            spark_view_buf,
-            spark_bind_group,
+            sparks,
             format,
-            offscreen: Mutex::new(None),
         }
     }
 
@@ -281,15 +282,45 @@ impl CatRenderer {
         ox: f32,
         oy: f32,
     ) {
+        self.render_to_view_with_sparks(
+            frame,
+            &[],
+            Vec4::ZERO,
+            view,
+            _width,
+            height,
+            scale,
+            ox,
+            oy,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_view_with_sparks(
+        &self,
+        frame: &RigFrame,
+        sparks: &[Spark],
+        spark_view: Vec4,
+        view: &wgpu::TextureView,
+        _width: u32,
+        height: u32,
+        scale: f32,
+        ox: f32,
+        oy: f32,
+    ) {
         let mut u = frame.u;
-        let n = frame.prims.len().min(100);
+        let n = frame.prims.len().min(MAX_PRIMS);
         u.view.x = scale;
         u.view.y = height as f32;
         u.view.z = n as f32;
         u.head_c.x -= ox;
         u.head_c.y -= oy;
+        u.neck_c.x -= ox;
+        u.neck_c.y -= oy;
+        u.back_c.x -= ox;
+        u.back_c.y -= oy;
 
-        let mut prims = [Prim::default(); 100];
+        let mut prims = [Prim::default(); MAX_PRIMS];
         for (i, q) in frame.prims.iter().take(n).enumerate() {
             let mut p = *q;
             p.a.x -= ox;
@@ -306,6 +337,23 @@ impl CatRenderer {
         self.queue.write_buffer(&self.uniform_buf, 0, bytes_of(&u));
         self.queue
             .write_buffer(&self.prim_buf, 0, bytemuck::cast_slice(&prims));
+
+        let spark_count = if self.sparks.is_some() {
+            sparks.len().min(MAX_SPARKS)
+        } else {
+            0
+        };
+        if let Some(sr) = &self.sparks {
+            if spark_count > 0 {
+                self.queue.write_buffer(
+                    &sr.buf,
+                    0,
+                    bytemuck::cast_slice(&sparks[..spark_count]),
+                );
+                self.queue
+                    .write_buffer(&sr.view_buf, 0, bytes_of(&spark_view));
+            }
+        }
 
         let mut encoder = self
             .device
@@ -327,6 +375,13 @@ impl CatRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            if let Some(sr) = &self.sparks {
+                if spark_count > 0 {
+                    rpass.set_pipeline(&sr.pipeline);
+                    rpass.set_bind_group(0, &sr.bind_group, &[]);
+                    rpass.draw(0..4, 0..spark_count as u32);
+                }
+            }
             rpass.set_pipeline(&self.pipeline);
             rpass.set_bind_group(0, &self.bind_group, &[]);
             rpass.draw(0..3, 0..1);
@@ -361,55 +416,35 @@ impl CatRenderer {
         oy: f32,
         out: &mut [u8],
     ) {
-        let mut cache_guard = self.offscreen.lock().unwrap();
-        let needs_alloc = cache_guard
-            .as_ref()
-            .is_none_or(|c| c.width != width || c.height != height);
-        if needs_alloc {
-            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("cat_offscreen"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-            let bytes_per_row = (width * 4).div_ceil(align) * align;
-            let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("cat_staging"),
-                size: (bytes_per_row * height) as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            *cache_guard = Some(OffscreenTarget {
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cat_offscreen"),
+            size: wgpu::Extent3d {
                 width,
                 height,
-                bytes_per_row,
-                tex,
-                view,
-                staging,
-            });
-        }
-        let target = cache_guard.as_ref().unwrap();
-        let view = &target.view;
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut u = frame.u;
-        let n = frame.prims.len().min(100);
+        let n = frame.prims.len().min(MAX_PRIMS);
         u.view.x = scale;
         u.view.y = height as f32;
         u.view.z = n as f32;
         u.head_c.x -= ox;
         u.head_c.y -= oy;
+        u.neck_c.x -= ox;
+        u.neck_c.y -= oy;
+        u.back_c.x -= ox;
+        u.back_c.y -= oy;
 
-        let mut prims = [Prim::default(); 100];
+        let mut prims = [Prim::default(); MAX_PRIMS];
         for (i, q) in frame.prims.iter().take(n).enumerate() {
             let mut p = *q;
             p.a.x -= ox;
@@ -427,15 +462,21 @@ impl CatRenderer {
         self.queue
             .write_buffer(&self.prim_buf, 0, bytemuck::cast_slice(&prims));
 
-        let spark_count = sparks.len().min(MAX_SPARKS);
-        if spark_count > 0 {
-            self.queue.write_buffer(
-                &self.spark_buf,
-                0,
-                bytemuck::cast_slice(&sparks[..spark_count]),
-            );
-            self.queue
-                .write_buffer(&self.spark_view_buf, 0, bytes_of(&spark_view));
+        let spark_count = if self.sparks.is_some() {
+            sparks.len().min(MAX_SPARKS)
+        } else {
+            0
+        };
+        if let Some(sr) = &self.sparks {
+            if spark_count > 0 {
+                self.queue.write_buffer(
+                    &sr.buf,
+                    0,
+                    bytemuck::cast_slice(&sparks[..spark_count]),
+                );
+                self.queue
+                    .write_buffer(&sr.view_buf, 0, bytes_of(&spark_view));
+            }
         }
 
         let mut encoder = self
@@ -458,26 +499,37 @@ impl CatRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            if spark_count > 0 {
-                rpass.set_pipeline(&self.spark_pipeline);
-                rpass.set_bind_group(0, &self.spark_bind_group, &[]);
-                rpass.draw(0..4, 0..spark_count as u32);
+            if let Some(sr) = &self.sparks {
+                if spark_count > 0 {
+                    rpass.set_pipeline(&sr.pipeline);
+                    rpass.set_bind_group(0, &sr.bind_group, &[]);
+                    rpass.draw(0..4, 0..spark_count as u32);
+                }
             }
             rpass.set_pipeline(&self.pipeline);
             rpass.set_bind_group(0, &self.bind_group, &[]);
             rpass.draw(0..3, 0..1);
         }
 
-        let bytes_per_row = target.bytes_per_row;
+        let bytes_per_row_unpadded = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let bytes_per_row = bytes_per_row_unpadded.div_ceil(align) * align;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cat_staging"),
+            size: (bytes_per_row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &target.tex,
+                texture: &tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &target.staging,
+                buffer: &staging,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bytes_per_row),
@@ -492,7 +544,7 @@ impl CatRenderer {
         );
         self.queue.submit(Some(encoder.finish()));
 
-        let slice = target.staging.slice(..);
+        let slice = staging.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
@@ -502,17 +554,13 @@ impl CatRenderer {
 
         let data = slice.get_mapped_range();
         let row_bytes = (width * 4) as usize;
-        if bytes_per_row as usize == row_bytes {
-            out[..row_bytes * height as usize].copy_from_slice(&data[..row_bytes * height as usize]);
-        } else {
-            for row in 0..height as usize {
-                let start = row * bytes_per_row as usize;
-                let dst_start = row * row_bytes;
-                out[dst_start..dst_start + row_bytes].copy_from_slice(&data[start..start + row_bytes]);
-            }
+        for row in 0..height as usize {
+            let start = row * bytes_per_row as usize;
+            let dst_start = row * row_bytes;
+            out[dst_start..dst_start + row_bytes].copy_from_slice(&data[start..start + row_bytes]);
         }
         drop(data);
-        target.staging.unmap();
+        staging.unmap();
     }
 
     pub fn render_pixels_into(
@@ -525,7 +573,78 @@ impl CatRenderer {
         oy: f32,
         out: &mut [u8],
     ) {
-        self.render_pixels_with_sparks(frame, &[], Vec4::ZERO, width, height, scale, ox, oy, out);
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cat_offscreen"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_to_view(frame, &view, width, height, scale, ox, oy);
+
+        let bytes_per_row_unpadded = width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let bytes_per_row = bytes_per_row_unpadded.div_ceil(align) * align;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cat_staging"),
+            size: (bytes_per_row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cat_copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv().unwrap().unwrap();
+
+        let data = slice.get_mapped_range();
+        let row_bytes = (width * 4) as usize;
+        for row in 0..height as usize {
+            let start = row * bytes_per_row as usize;
+            let dst_start = row * row_bytes;
+            out[dst_start..dst_start + row_bytes].copy_from_slice(&data[start..start + row_bytes]);
+        }
+        drop(data);
+        staging.unmap();
     }
 }
 
@@ -545,7 +664,7 @@ mod tests {
             .join("test_renders");
         std::fs::create_dir_all(&out_dir).unwrap();
 
-        for style in Style::builtins().into_iter().filter(|s| s.id == "midnight" || s.id == "marmalade" || s.id == "santri" || s.id == "voltpaw") {
+        for style in Style::builtins().into_iter().filter(|s| s.id == "midnight" || s.id == "marmalade" || s.id == "santri") {
             let frame = Rig::build(
                 anim.pose,
                 &style,
@@ -583,9 +702,6 @@ mod tests {
             .join("..")
             .join("cat-app")
             .join("cat.ico");
-        if ico_path.exists() {
-            return;
-        }
         let renderer = CatRenderer::new_offscreen().expect("wgpu offscreen renderer");
         let mut anim = Animator::default();
         anim.seek(0.2);

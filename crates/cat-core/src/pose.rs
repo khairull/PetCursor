@@ -22,18 +22,18 @@ pub enum Act {
     Meow,
     Roll,
     Play,
-    Dance,
-    Knead,
-    Sneeze,
-    ChaseTail,
-    Backflip,
-    Jump,
-    Yawn,
-    Wave,
-    Startle,
     Pet,
     Dizzy,
     Angry,
+    Jump,
+    Startle,
+    Sneeze,
+    Dance,
+    Knead,
+    ChaseTail,
+    Backflip,
+    Yawn,
+    Wave,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,17 +55,17 @@ impl Act {
             Self::Stretch => Some(1.3),
             Self::Wake => Some(0.9),
             Self::Meow => Some(1.1),
-            Self::Sneeze => Some(1.15),
-            Self::Backflip => Some(1.25),
-            Self::Knead => Some(2.4),
-            Self::ChaseTail => Some(2.2),
-            Self::Jump => Some(0.55),
-            Self::Yawn => Some(1.6),
-            Self::Wave => Some(1.4),
-            Self::Startle => Some(0.75),
             Self::Pet => Some(1.6),
             Self::Dizzy => Some(2.8),
             Self::Angry => Some(2.2),
+            Self::Jump => Some(1.05),
+            Self::Startle => Some(1.15),
+            Self::Sneeze => Some(1.45),
+            Self::Backflip => Some(1.25),
+            Self::Knead => Some(2.4),
+            Self::ChaseTail => Some(2.2),
+            Self::Yawn => Some(1.6),
+            Self::Wave => Some(1.4),
             _ => None,
         }
     }
@@ -290,8 +290,12 @@ impl Animator {
             self.motion.squash += 1.8;
         } else if self.act == Act::Dizzy {
             self.motion.squash -= 1.8;
-        } else if self.act == Act::Angry {
+        } else if self.act == Act::Angry || a == Act::Startle {
             self.motion.squash += 2.2;
+        } else if a == Act::Jump {
+            self.motion.squash -= 1.4;
+        } else if a == Act::Sneeze {
+            self.motion.squash += 0.9;
         } else if self.act == Act::BothPaws {
             self.motion.squash += 2.4;
         } else if self.act == Act::Stretch || self.act == Act::Wake {
@@ -351,11 +355,12 @@ impl Animator {
         }
 
         let rate = match self.act {
-            Act::LeftPaw | Act::RightPaw | Act::BothPaws | Act::Backflip | Act::Jump | Act::Startle => 46.0,
+            Act::LeftPaw | Act::RightPaw | Act::BothPaws | Act::Backflip => 46.0,
             Act::Walk | Act::Run | Act::Drag | Act::Roll | Act::ChaseTail => 34.0,
             Act::Sleep | Act::Sit | Act::Loading => 11.0,
-            Act::Play | Act::Dance | Act::Knead | Act::Sneeze | Act::Yawn | Act::Wave => 24.0,
+            Act::Play | Act::Dance | Act::Knead | Act::Yawn | Act::Wave => 24.0,
             Act::Dizzy | Act::Angry => 26.0,
+            Act::Jump | Act::Startle | Act::Sneeze => 36.0,
             _ => 19.0,
         };
 
@@ -389,16 +394,24 @@ impl Animator {
                     EyeMode::Open
                 }
             }
-            Act::Purr | Act::Meow | Act::Dance | Act::Knead | Act::Pet => EyeMode::Happy,
-            Act::Fall | Act::Dizzy => EyeMode::Dizzy,
-            Act::Angry => EyeMode::Angry,
+            Act::Purr | Act::Meow | Act::Pet | Act::Dance | Act::Knead => EyeMode::Happy,
+            Act::Jump => {
+                if self.t > 0.18 && self.t < 0.78 {
+                    EyeMode::Happy
+                } else {
+                    EyeMode::Open
+                }
+            }
             Act::Sneeze => {
-                if self.t > 0.35 && self.t < 0.85 {
+                if self.t < 0.92 {
                     EyeMode::Closed
                 } else {
                     EyeMode::Open
                 }
             }
+            Act::Startle => EyeMode::Open,
+            Act::Fall | Act::Dizzy => EyeMode::Dizzy,
+            Act::Angry => EyeMode::Angry,
             Act::Play => {
                 if self.toy.happy(self.t) {
                     EyeMode::Happy
@@ -464,6 +477,7 @@ impl Animator {
             Act::Pet => {
                 self.sit(&mut p);
                 let w = self.time * 4.4;
+                // Blissful nuzzle into owner's hand: head tilted up & swaying warmly
                 p.head.z += 2.5 + w.sin() * 1.4;
                 p.head.x += 2.2;
                 p.head.y = (self.time * 38.0).sin() * 0.45 + (w * 0.85).sin() * 2.4;
@@ -473,21 +487,25 @@ impl Animator {
                 p.head_yaw = (w * 0.75).sin() * 0.22;
                 p.ear_back = 0.28 + (self.time * 5.2).sin() * 0.08;
                 p.squash = 0.04 + (w * 1.05).sin() * 0.03;
+                // Happy lifted swaying tail
                 p.tail_base = Vec3::new(-11.0, 0.0, 2.0);
                 p.tail_up = 1.12 + (self.time * 2.8).sin() * 0.14;
                 p.tail_curl = 0.26;
                 p.tail_side = (self.time * 3.6).sin() * 0.65;
                 p.tail_side_curl = 0.18;
                 p.tail_wave = 0.16;
+                // Cute alternating front-paw kneading ("making biscuits")
                 let k = (self.time * 5.4).sin();
                 p.fl.z += k.max(0.0) * 4.5;
                 p.fr.z += (-k).max(0.0) * 4.5;
+                // Soft contented smile/chirp
                 p.mouth = 0.16 * (self.time * 3.2).sin().max(0.0);
             }
             Act::Dizzy => {
                 self.sit(&mut p);
                 if self.t < 2.25 {
                     let w = self.time * 6.5;
+                    // Comical drunken side-to-side dizzy wobble
                     p.head.y = w.sin() * 6.2;
                     p.head.z += (w * 0.5).cos() * 2.2 - 1.5;
                     p.chest.y = (w - 0.6).sin() * 3.6;
@@ -501,6 +519,7 @@ impl Animator {
                     p.tail_side = -w.sin() * 0.65;
                     p.tail_wave = 0.18;
                 } else {
+                    // Funny rapid head-shake recovery!
                     let shake = self.time * 28.0;
                     p.head_yaw = shake.sin() * 0.45;
                     p.head_roll = shake.cos() * 0.24;
@@ -509,6 +528,7 @@ impl Animator {
                 }
             }
             Act::Angry => {
+                // Cute puffed-up grumpy stance: arched back, flat ears, swishing tail, stomping paws!
                 let w = self.time * 11.0;
                 p.hip = Vec3::new(-15.0, 0.0, 38.0 + (w * 0.5).sin() * 1.4);
                 p.chest = Vec3::new(11.0, 0.0, 39.0 + (w * 0.5).cos() * 1.2);
@@ -520,16 +540,131 @@ impl Animator {
                 p.head_yaw = (w * 0.65).sin() * 0.22;
                 p.ear_back = 0.95;
                 p.squash = 0.05 + (w * 0.5).sin() * 0.03;
+                // Alternating grumpy front-paw stomps
                 let stomp = (self.time * 14.0).sin();
                 p.fl = Vec3::new(14.0, 7.0, 5.0 + stomp.max(0.0) * 7.5);
                 p.fr = Vec3::new(14.0, -7.0, 5.0 + (-stomp).max(0.0) * 7.5);
                 p.hl = Vec3::new(-18.0, 7.5, 5.0);
                 p.hr = Vec3::new(-18.0, -7.5, 5.0);
+                // Rapidly swishing puffed tail
                 p.tail_up = 1.38;
                 p.tail_curl = 0.12;
                 p.tail_side = (self.time * 12.0).sin() * 0.85;
                 p.tail_wave = 0.32;
+                // Cute grumpy scolding meow bursts
                 p.mouth = 0.58 * (self.time * 5.2).sin().max(0.0);
+            }
+            Act::Jump => {
+                if self.t < 0.22 {
+                    // Springy crouch anticipation before liftoff
+                    let u = smooth(self.t / 0.22);
+                    p.hip = Vec3::new(-16.0, 0.0, 25.0 - 4.0 * u);
+                    p.chest = Vec3::new(11.0, 0.0, 24.0 - 5.0 * u);
+                    p.head = Vec3::new(24.0, 0.0, 44.0 - 6.0 * u);
+                    p.head_pitch = 0.32 * u;
+                    p.squash = -0.18 * u;
+                    p.tail_up = 0.55;
+                } else if self.t < 0.74 {
+                    // High joyful parabolic leap into the air!
+                    let u = (self.t - 0.22) / 0.52;
+                    let arc = (u * PI_F32).sin();
+                    p.lift = arc * 28.0;
+                    p.hip = Vec3::new(-18.0, 0.0, 34.0 - 2.0 * arc);
+                    p.chest = Vec3::new(12.0, 0.0, 38.0 + 4.0 * arc);
+                    p.head = Vec3::new(24.0, 0.0, 62.0 + 3.0 * arc);
+                    p.head_pitch = 0.38 * arc;
+                    p.fl = Vec3::new(22.0 + 6.0 * arc, 7.0, 14.0 + 10.0 * arc);
+                    p.fr = Vec3::new(22.0 + 6.0 * arc, -7.0, 14.0 + 10.0 * arc);
+                    p.hl = Vec3::new(-28.0 - 6.0 * arc, 7.5, 4.0 + 5.0 * arc);
+                    p.hr = Vec3::new(-28.0 - 6.0 * arc, -7.5, 4.0 + 5.0 * arc);
+                    p.squash = 0.14 * arc;
+                    p.tail_up = 1.25;
+                    p.tail_curl = 0.18;
+                    p.mouth = 0.28 * arc;
+                } else {
+                    // Cushioned bouncy landing squash
+                    let u = (self.t - 0.74) / 0.31;
+                    let land = (u * PI_F32).sin();
+                    p.squash = -0.16 * land;
+                    p.chest.z -= 5.0 * land;
+                    p.head.z -= 6.0 * land;
+                    p.tail_up = 1.05;
+                }
+            }
+            Act::Startle => {
+                if self.t < 0.50 {
+                    // Classic cartoon arched-back spook jump!
+                    let u = self.t / 0.50;
+                    let arc = (u * PI_F32).sin();
+                    p.lift = arc * 24.0;
+                    p.hip = Vec3::new(-12.0, 0.0, 41.0 + 3.0 * arc);
+                    p.chest = Vec3::new(9.0, 0.0, 43.0 + 4.0 * arc);
+                    p.head = Vec3::new(19.0, 0.0, 56.0 + 4.0 * arc);
+                    p.hip_r = 16.5;
+                    p.chest_r = 15.8;
+                    p.fl = Vec3::new(12.0, 7.5, 2.0);
+                    p.fr = Vec3::new(12.0, -7.5, 2.0);
+                    p.hl = Vec3::new(-15.0, 8.0, 2.0);
+                    p.hr = Vec3::new(-15.0, -8.0, 2.0);
+                    p.head_pitch = 0.08;
+                    p.ear_back = 0.95;
+                    p.squash = 0.12 * arc;
+                    p.tail_up = 1.55;
+                    p.tail_curl = 0.04;
+                    p.tail_wave = 0.25;
+                    p.mouth = 0.85 * arc.max(0.45);
+                } else {
+                    // Startled shiver & nervous look-around after landing
+                    let fade = (1.0 - (self.t - 0.50) / 0.65).clamp(0.0, 1.0);
+                    let shiv = (self.time * 42.0).sin() * fade;
+                    p.hip = Vec3::new(-14.0, 0.0, 36.0 + 3.0 * fade);
+                    p.chest = Vec3::new(11.0, shiv * 0.9, 36.0 + 3.0 * fade);
+                    p.head = Vec3::new(22.0, shiv * 1.6, 56.0);
+                    p.head_yaw = (self.time * 9.0).sin() * 0.36 * fade;
+                    p.ear_back = 0.65 * fade;
+                    p.tail_up = 1.15 + 0.3 * fade;
+                    p.tail_side = (self.time * 10.0).sin() * 0.45 * fade;
+                    p.mouth = 0.22 * fade;
+                }
+            }
+            Act::Sneeze => {
+                if self.t < 0.68 {
+                    // "Ah... ah... ahhh..." inhaling wind-up!
+                    let u = smooth(self.t / 0.68);
+                    let quiver = (self.time * 28.0).sin() * 1.1 * u;
+                    p.hip = Vec3::new(-15.0, 0.0, 31.0);
+                    p.chest = Vec3::new(9.0 - 2.0 * u, 0.0, 35.0 + 3.0 * u);
+                    p.head = Vec3::new(19.0 - 3.5 * u, quiver, 60.0 + 6.5 * u);
+                    p.head_pitch = 0.24 + 0.56 * u;
+                    p.head_roll = (self.time * 14.0).sin() * 0.12 * u;
+                    p.ear_back = 0.55 * u;
+                    p.squash = 0.12 * u;
+                    p.mouth = 0.26 * u;
+                    p.tail_up = 0.85;
+                } else if self.t < 0.94 {
+                    // "HACHOO!!" explosive adorable forward sneeze!
+                    let u = (self.t - 0.68) / 0.26;
+                    let burst = (u * PI_F32).sin();
+                    p.lift = 11.0 * burst;
+                    p.hip = Vec3::new(-14.0, 0.0, 34.0);
+                    p.chest = Vec3::new(16.0, 0.0, 27.0);
+                    p.head = Vec3::new(33.0, 0.0, 44.0);
+                    p.head_pitch = -0.54;
+                    p.fl = Vec3::new(18.0, 7.0, 5.0 + 8.0 * burst);
+                    p.fr = Vec3::new(18.0, -7.0, 5.0 + 8.0 * burst);
+                    p.ear_back = 0.95;
+                    p.squash = -0.16;
+                    p.mouth = 0.95;
+                    p.tail_up = 1.42;
+                } else {
+                    // Cute rapid head-shake recovery after sneezing
+                    let fade = (1.0 - (self.t - 0.94) / 0.51).clamp(0.0, 1.0);
+                    let shake = self.time * 32.0;
+                    p.head_yaw = shake.sin() * 0.44 * fade;
+                    p.head_roll = shake.cos() * 0.24 * fade;
+                    p.ear_back = 0.35 * fade;
+                    p.mouth = 0.0;
+                }
             }
             Act::Play => self.toy.apply_pose(&mut p, self.t),
             Act::Loading => {
@@ -644,23 +779,6 @@ impl Animator {
                 p.squash = -0.04 + (l_push + r_push) * 0.04;
                 p.tail_side = (self.time * 2.0).sin() * 0.4;
             }
-            Act::Sneeze => {
-                if self.t < 0.45 {
-                    let k = smooth(self.t / 0.45);
-                    p.head_pitch = 0.24 + 0.52 * k;
-                    p.head.z += 5.0 * k;
-                    p.ear_back = 0.5 * k;
-                    p.squash = 0.09 * k;
-                } else if self.t < 0.78 {
-                    let k = 1.0 - smooth((self.t - 0.45) / 0.33);
-                    p.head_pitch = -0.52 * k;
-                    p.head.x += 6.0 * k;
-                    p.head.z -= 6.0 * k;
-                    p.mouth = 0.85 * k;
-                    p.squash = -0.15 * k;
-                    p.ear_back = 0.8 * k;
-                }
-            }
             Act::ChaseTail => {
                 self.run(&mut p);
                 p.head_yaw = 1.35;
@@ -677,7 +795,6 @@ impl Animator {
             Act::Backflip => {
                 let u = (self.t / 1.25).clamp(0.0, 1.0);
                 if u < 0.28 {
-                    // Ancang-ancang: merunduk rendah & menarik badan ke belakang sebelum melompat
                     let u1 = smooth(u / 0.28);
                     p.lift = 0.0;
                     p.roll_y = 0.0;
@@ -691,7 +808,6 @@ impl Animator {
                     p.ear_back = 0.65 * u1;
                     p.tail_up = 0.98 - 0.78 * u1;
                 } else if u < 0.36 {
-                    // Tolakan kuat ke atas
                     let p_up = (u - 0.28) / 0.08;
                     p.lift = 18.0 * p_up;
                     p.roll_y = -0.15 * p_up;
@@ -700,7 +816,6 @@ impl Animator {
                     p.ear_back = 0.7;
                     p.tail_up = 0.3;
                 } else if u <= 0.84 {
-                    // Salto penuh di udara
                     let u2 = (u - 0.36) / 0.48;
                     let arc = (u2 * PI_F32).sin();
                     p.lift = 18.0 + 42.0 * arc;
@@ -714,7 +829,6 @@ impl Animator {
                     p.tail_up = 0.3;
                     p.squash = 0.08 * arc;
                 } else {
-                    // Mendarat empuk
                     let u3 = (u - 0.84) / 0.16;
                     let land = (u3 * PI_F32).sin();
                     p.lift = 0.0;
@@ -724,23 +838,6 @@ impl Animator {
                     p.chest.z -= 4.0 * land;
                     p.ear_back = 0.2 * (1.0 - u3);
                 }
-            }
-            Act::Jump => {
-                let u = (self.t / 0.55).clamp(0.0, 1.0);
-                let arc = (u * PI_F32).sin();
-                p.lift = 38.0 * arc;
-                p.hip = Vec3::new(-18.0, 0.0, 29.0 + arc * 4.0);
-                p.chest = Vec3::new(13.0, 0.0, 32.0 + arc * 6.0);
-                p.head = Vec3::new(27.0, 0.0, 54.0 + arc * 6.0);
-                p.head_pitch = -0.25 * (1.0 - 2.0 * u);
-                p.fl = Vec3::new(22.0, 6.0, 10.0 + arc * 12.0);
-                p.fr = Vec3::new(22.0, -6.0, 10.0 + arc * 12.0);
-                p.hl = Vec3::new(-24.0, 7.0, 7.0 + arc * 9.0);
-                p.hr = Vec3::new(-24.0, -7.0, 7.0 + arc * 9.0);
-                p.ear_back = 0.45;
-                p.tail_up = 0.55;
-                p.tail_wave = 0.2;
-                p.squash = if u < 0.15 || u > 0.85 { -0.10 } else { 0.06 };
             }
             Act::Yawn => {
                 self.sit(&mut p);
@@ -759,32 +856,6 @@ impl Animator {
                 p.eye_open = 0.45;
                 p.mouth = 0.35;
                 p.tail_side = wave * 0.35;
-            }
-            Act::Startle => {
-                let u = (self.t / 0.75).clamp(0.0, 1.0);
-                let hop = (u * PI_F32).sin();
-                p.lift = 40.0 * hop;
-                p.hip = Vec3::new(-14.0, 0.0, 34.0 + hop * 8.0);
-                p.chest = Vec3::new(8.0, 0.0, 38.0 + hop * 10.0);
-                p.head = Vec3::new(18.0, 0.0, 56.0 + hop * 6.0);
-                p.head_pitch = 0.25;
-                p.head_roll = (u * 4.0 * PI_F32).sin() * 0.14;
-                p.fl = Vec3::new(16.0, 9.5, 4.0);
-                p.fr = Vec3::new(16.0, -9.5, 4.0);
-                p.hl = Vec3::new(-18.0, 10.0, 4.0);
-                p.hr = Vec3::new(-18.0, -10.0, 4.0);
-                p.tail_up = 1.48;
-                p.tail_curl = 0.02;
-                p.mouth = 0.75 * hop;
-                p.ear_back = -0.25;
-                p.eye_open = 1.0;
-                p.squash = if u < 0.12 {
-                    -0.15
-                } else if u < 0.55 {
-                    0.10
-                } else {
-                    -0.10 * (1.0 - u)
-                };
             }
         }
 
@@ -849,9 +920,11 @@ impl Animator {
         match self.act {
             Act::Sit | Act::Loading | Act::Sleep => {
                 p.head_yaw = look.clamp(-0.5, 0.5);
-                let vs = self.view_side();
-                p.tail_side *= vs;
-                p.tail_side_curl *= vs;
+                if self.act != Act::Sit {
+                    let vs = self.view_side();
+                    p.tail_side *= vs;
+                    p.tail_side_curl *= vs;
+                }
             }
             Act::Idle => {
                 p.head_yaw = look.clamp(-0.25, 0.25);
@@ -943,19 +1016,19 @@ impl Animator {
     fn sit(&self, p: &mut Pose) {
         let b = (self.time * 2.1).sin();
         p.hip = Vec3::new(-8.0, 0.0, 17.0);
-        p.chest = Vec3::new(4.0, 0.0, 38.0 + b * 0.5);
-        p.head = Vec3::new(9.0, 0.0, 63.0 + b * 0.8);
-        p.hip_r = 18.5 + b * 0.2;
-        p.chest_r = 14.5;
-        p.fl = Vec3::new(12.0, 5.0, 5.0);
-        p.fr = Vec3::new(12.0, -5.0, 5.0);
-        p.hl = Vec3::new(5.0, 11.0, 5.0);
-        p.hr = Vec3::new(5.0, -11.0, 5.0);
-        p.tail_base = Vec3::new(-13.0, 0.0, -10.0);
-        p.tail_up = -0.1;
-        p.tail_curl = 0.07 + (self.time * 1.3).sin().max(0.0) * 0.09;
-        p.tail_side = 0.85 + (self.time * 0.9).sin() * 0.12;
-        p.tail_side_curl = 0.25 + (self.time * 0.9 - 0.8).sin() * 0.07;
+        p.chest = Vec3::new(4.0, 0.0, 36.5 + b * 0.5);
+        p.head = Vec3::new(9.5, 0.0, 60.0 + b * 0.8);
+        p.hip_r = 18.0 + b * 0.2;
+        p.chest_r = 14.2;
+        p.fl = Vec3::new(12.0, 5.2, 5.0);
+        p.fr = Vec3::new(12.0, -5.2, 5.0);
+        p.hl = Vec3::new(4.0, 10.5, 5.0);
+        p.hr = Vec3::new(4.0, -10.5, 5.0);
+        p.tail_base = Vec3::new(-13.0, 0.0, -8.0);
+        p.tail_up = 0.08;
+        p.tail_curl = 0.14 + (self.time * 1.3).sin().max(0.0) * 0.05;
+        p.tail_side = 0.42 + (self.time * 0.9).sin() * 0.08;
+        p.tail_side_curl = 0.22 + (self.time * 0.9 - 0.8).sin() * 0.05;
         p.tail_wave = 0.0;
     }
 

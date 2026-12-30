@@ -26,18 +26,115 @@ pub enum Pattern {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Accessory {
     None = 0,
+    // Slot 0 — Neck (mutually exclusive)
     Collar = 1,
     Bow = 2,
+    Tie = 6,
+    Scarf = 7,
+    // Slot 1 — Head (mutually exclusive)
     #[serde(alias = "santa")]
     Kopiah = 3,
+    Cap = 8,
+    Cowboy = 9,
+    Crown = 10,
+    Beanie = 11,
+    Headphone = 17,
+    Orange = 18,
+    // Slot 2 — Face / Eyes (mutually exclusive)
+    #[serde(alias = "glasses")]
+    GlassesRound = 5,
+    GlassesSquare = 12,
+    GlassesShades = 13,
+    GlassesHeart = 14,
+    // Slot 3 — Back (mutually exclusive)
     Cape = 4,
-    Orange = 5,
-    Glasses = 6,
-    Crown = 7,
-    Scarf = 8,
+    Wings = 15,
+    Backpack = 16,
+}
+
+impl Accessory {
+    /// Body placement slot: accessories in different slots can be combined simultaneously,
+    /// whereas accessories sharing a slot (e.g. Bow vs Tie on Neck, or Kopiah vs Cap on Head)
+    /// replace each other.
+    /// 0 = Neck, 1 = Head, 2 = Face/Eyes, 3 = Back.
+    pub fn slot(self) -> Option<u8> {
+        match self {
+            Accessory::Collar | Accessory::Bow | Accessory::Tie | Accessory::Scarf => Some(0),
+            Accessory::Kopiah
+            | Accessory::Cap
+            | Accessory::Cowboy
+            | Accessory::Crown
+            | Accessory::Beanie
+            | Accessory::Headphone
+            | Accessory::Orange => Some(1),
+            Accessory::GlassesRound
+            | Accessory::GlassesSquare
+            | Accessory::GlassesShades
+            | Accessory::GlassesHeart => Some(2),
+            Accessory::Cape | Accessory::Wings | Accessory::Backpack => Some(3),
+            Accessory::None => None,
+        }
+    }
+
+    /// Texture array layer index (0..17) in `cat-render`'s 3D accessory sprite atlas.
+    pub fn sprite_index(self) -> Option<u32> {
+        match self {
+            Accessory::Kopiah => Some(0),
+            Accessory::Cap => Some(1),
+            Accessory::Cowboy => Some(2),
+            Accessory::Crown => Some(3),
+            Accessory::Beanie => Some(4),
+            Accessory::Headphone => Some(5),
+            Accessory::GlassesRound => Some(6),
+            Accessory::GlassesSquare => Some(7),
+            Accessory::GlassesShades => Some(8),
+            Accessory::GlassesHeart => Some(9),
+            Accessory::Bow => Some(10),
+            Accessory::Tie => Some(11),
+            Accessory::Collar => Some(12),
+            Accessory::Scarf => Some(13),
+            Accessory::Cape => Some(14),
+            Accessory::Wings => Some(15),
+            Accessory::Backpack => Some(16),
+            Accessory::Orange | Accessory::None => None,
+        }
+    }
+
+    /// Natural default hex color of each 3D artwork asset (when user keeps default/auto,
+    /// the original multi-tone 3D artwork renders unmodified; picking another color tints it!).
+    pub fn default_color_hex(self) -> &'static str {
+        match self {
+            Accessory::Kopiah => "1E2229",
+            Accessory::Cap => "3B82F6",
+            Accessory::Cowboy => "8A5E3B",
+            Accessory::Crown => "F4B942",
+            Accessory::Beanie => "C96B6B",
+            Accessory::Headphone => "FAF8F5",
+            Accessory::GlassesRound => "1E2229",
+            Accessory::GlassesSquare => "5A3D8A",
+            Accessory::GlassesShades => "1E2229",
+            Accessory::GlassesHeart => "F4A6C1",
+            Accessory::Bow => "E04238",
+            Accessory::Tie => "E04238",
+            Accessory::Collar => "E04238",
+            Accessory::Scarf => "E04238",
+            Accessory::Cape => "E04238",
+            Accessory::Wings => "FAF8F5",
+            Accessory::Backpack => "EC5BA6",
+            Accessory::Orange => "F28C28",
+            Accessory::None => "D8392F",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessoryItem {
+    pub kind: Accessory,
+    pub color: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +170,8 @@ pub struct Style {
     pub accessory: Accessory,
     pub accessory_color: String,
     #[serde(default)]
+    pub accessories: Vec<AccessoryItem>,
+    #[serde(default)]
     pub power: Option<Power>,
     pub chub: f32,
     pub head: f32,
@@ -104,6 +203,7 @@ impl Default for Style {
             accent: "E5B437".to_string(),
             accessory: Accessory::None,
             accessory_color: "D8392F".to_string(),
+            accessories: Vec::new(),
             power: None,
             chub: 1.0,
             head: 1.0,
@@ -282,62 +382,6 @@ impl Style {
                 ..Default::default()
             },
             Style {
-                id: "capybara".into(),
-                name: "Capybara".into(),
-                animal: Animal::Bear,
-                pattern: Pattern::Points,
-                fur: "9E7450".into(),
-                fur2: "694832".into(),
-                eye: "1D140E".into(),
-                pupil: "120C08".into(),
-                pupil_size: 0.9,
-                eye_size: 0.72,
-                outline: "E5D8C8".into(),
-                inner: "694832".into(),
-                nose: true,
-                accent: "F28C28".into(),
-                accessory: Accessory::Orange,
-                accessory_color: "F28C28".into(),
-                chub: 1.28,
-                tail: 0.15,
-                word: "CHILL~".into(),
-                ..Default::default()
-            },
-            Style {
-                id: "redpanda".into(),
-                name: "Red Panda".into(),
-                animal: Animal::Fox,
-                pattern: Pattern::Tuxedo,
-                fur: "C84A24".into(),
-                fur2: "FFF4E6".into(),
-                eye: "1F130E".into(),
-                pupil: "120A07".into(),
-                pupil_size: 0.9,
-                eye_size: 0.85,
-                inner: "2E1B16".into(),
-                nose: true,
-                ears: 0.95,
-                tail: 1.05,
-                fluff: 2.5,
-                word: "SQUEAK!".into(),
-                ..Default::default()
-            },
-            Style {
-                id: "oyen".into(),
-                name: "Oyen".into(),
-                animal: Animal::Cat,
-                pattern: Pattern::Tabby,
-                fur: "F5821F".into(),
-                fur2: "B5480E".into(),
-                eye: "FFFFFF".into(),
-                pupil: "1A1008".into(),
-                pupil_size: 0.85,
-                inner: "F7B27C".into(),
-                nose: true,
-                word: "MEONG!".into(),
-                ..Default::default()
-            },
-            Style {
                 id: "voltpaw".into(),
                 name: "Voltpaw".into(),
                 animal: Animal::Cat,
@@ -459,6 +503,34 @@ impl Style {
                 ..Default::default()
             },
         ]
+    }
+
+    /// Resolves active accessories across distinct body slots (at most 1 per slot:
+    /// 0=Neck [Collar/Bow], 1=Head [Kopiah], 2=Face [Glasses], 3=Back [Cape]).
+    /// Falls back cleanly to legacy single `accessory` + `accessory_color` when `accessories` is empty.
+    pub fn effective_accessories(&self) -> Vec<AccessoryItem> {
+        let mut by_slot: [Option<AccessoryItem>; 4] = [None, None, None, None];
+        if !self.accessories.is_empty() {
+            for item in &self.accessories {
+                if let Some(slot) = item.kind.slot() {
+                    let color = if item.color.trim().is_empty() {
+                        self.accessory_color.clone()
+                    } else {
+                        item.color.clone()
+                    };
+                    by_slot[slot as usize] = Some(AccessoryItem {
+                        kind: item.kind,
+                        color,
+                    });
+                }
+            }
+        } else if let Some(slot) = self.accessory.slot() {
+            by_slot[slot as usize] = Some(AccessoryItem {
+                kind: self.accessory,
+                color: self.accessory_color.clone(),
+            });
+        }
+        by_slot.into_iter().flatten().collect()
     }
 
     pub fn hex_vec(hex: &str) -> Vec4 {

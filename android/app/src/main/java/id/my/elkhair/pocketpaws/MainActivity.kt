@@ -68,13 +68,17 @@ class MainActivity : ComponentActivity() {
                         PetOverlayService.toggleLaser(this)
                         moveTaskToBack(true)
                     },
-                    onSelectPreset = { id -> lifecycleScope.launch { prefs.selectPreset(id) } },
+                    onSelectPreset = { id, customJson ->
+                        lifecycleScope.launch { prefs.selectPreset(id, customJson) }
+                    },
                     onUpdateCustomStyle = { json -> lifecycleScope.launch { prefs.setCustomStyleJson(json) } },
                     onSelectToy = { toy -> lifecycleScope.launch { prefs.setToy(toy) } },
                     onSelectPower = { power -> lifecycleScope.launch { prefs.setPower(power) } },
+                    onSelectPowerColor = { hex -> lifecycleScope.launch { prefs.setPowerColor(hex) } },
                     onChangeKeyboardMode = { mode -> lifecycleScope.launch { prefs.setKeyboardMode(mode) } },
                     onToggleAutoRoaming = { on -> lifecycleScope.launch { prefs.setAutoRoaming(on) } },
                     onChangePetSize = { size -> lifecycleScope.launch { prefs.setPetSize(size) } },
+                    onChangePetOpacity = { opacity -> lifecycleScope.launch { prefs.setPetOpacity(opacity) } },
                     onToggleSmartSounds = { on -> lifecycleScope.launch { prefs.setSmartSounds(on) } },
                     onChangeSoundVolume = { vol -> lifecycleScope.launch { prefs.setSoundVolume(vol) } },
                     onPreviewSoundVolume = { animal, vol -> previewSoundPlayer.playPreview(animal, vol) },

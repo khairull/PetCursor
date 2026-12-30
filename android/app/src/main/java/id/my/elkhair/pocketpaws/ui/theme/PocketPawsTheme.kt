@@ -345,8 +345,128 @@ val STUDIO_THEMES: List<StudioThemeOption> = listOf(
     )
 )
 
-fun findStudioTheme(themeId: String): StudioThemeOption =
-    STUDIO_THEMES.firstOrNull { it.id == themeId } ?: STUDIO_THEMES.first()
+const val CUSTOM_THEME_PREFIX = "custom:"
+
+fun extractCustomThemeHex(themeId: String): String? {
+    if (!themeId.startsWith(CUSTOM_THEME_PREFIX, ignoreCase = true)) return null
+    val hex = themeId.substring(CUSTOM_THEME_PREFIX.length).trim().removePrefix("#").uppercase()
+    return if (hex.length == 6 && hex.all { it in '0'..'9' || it in 'A'..'F' }) hex else null
+}
+
+private fun hsvColor(h: Float, s: Float, v: Float): Color {
+    val argb = android.graphics.Color.HSVToColor(
+        floatArrayOf(((h % 360f) + 360f) % 360f, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))
+    )
+    return Color(argb)
+}
+
+private fun luminanceOf(c: Color): Float = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
+
+fun buildCustomStudioTheme(rawHex: String): StudioThemeOption {
+    val clean = rawHex.trim().removePrefix("#").uppercase().padStart(6, '0').take(6)
+    val argb = runCatching { android.graphics.Color.parseColor("#$clean") }
+        .getOrDefault(android.graphics.Color.parseColor("#E86343"))
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(argb, hsv)
+    val h = hsv[0]
+    val s = hsv[1]
+    val v = hsv[2]
+    val isNeutral = s < 0.08f
+
+    // Light palette: soft airy pastel background + crisp high-contrast primary accent
+    val lightPrimary = if (isNeutral) {
+        hsvColor(220f, 0.12f, v.coerceIn(0.28f, 0.48f))
+    } else {
+        hsvColor(h, s.coerceIn(0.45f, 0.78f), v.coerceIn(0.48f, 0.74f))
+    }
+    val lightOnPrimary = if (luminanceOf(lightPrimary) > 0.68f) Color(0xFF1F1B18) else Color.White
+    val lightStageTop = if (isNeutral) {
+        hsvColor(220f, 0.04f, (0.86f + v * 0.10f).coerceIn(0.86f, 0.96f))
+    } else {
+        hsvColor(h, (s * 0.26f).coerceIn(0.09f, 0.24f), 0.96f)
+    }
+    val lightStageBottom = if (isNeutral) {
+        hsvColor(220f, 0.02f, 0.98f)
+    } else {
+        hsvColor(h + 14f, (s * 0.12f).coerceIn(0.04f, 0.12f), 0.99f)
+    }
+    val lightContainer = if (isNeutral) Color(0xFFE7E9EE) else hsvColor(h, (s * 0.25f).coerceIn(0.10f, 0.24f), 0.96f)
+    val lightSurfVar = if (isNeutral) Color(0xFFF0F2F5) else hsvColor(h, (s * 0.14f).coerceIn(0.06f, 0.15f), 0.97f)
+    val lightOutline = if (isNeutral) Color(0xFFD6DBE2) else hsvColor(h, (s * 0.18f).coerceIn(0.08f, 0.20f), 0.90f)
+    val lightInk = if (isNeutral) Color(0xFF1F2329) else hsvColor(h, 0.26f, 0.20f)
+    val lightSubInk = if (isNeutral) Color(0xFF5D6570) else hsvColor(h, 0.18f, 0.48f)
+
+    // Dark palette: cozy deep tinted backdrop + luminous soft pastel accent
+    val darkPrimary = if (isNeutral) {
+        hsvColor(220f, 0.10f, 0.80f)
+    } else {
+        hsvColor(h, (s * 0.55f).coerceIn(0.32f, 0.58f), 0.86f)
+    }
+    val darkOnPrimary = if (isNeutral) Color(0xFF15181C) else hsvColor(h, 0.55f, 0.22f)
+    val darkStageTop = if (isNeutral) Color(0xFF282B30) else hsvColor(h, (s * 0.34f).coerceIn(0.12f, 0.32f), 0.23f)
+    val darkStageBottom = if (isNeutral) Color(0xFF1B1D21) else hsvColor(h, (s * 0.26f).coerceIn(0.10f, 0.24f), 0.15f)
+    val darkBg = if (isNeutral) Color(0xFF15171A) else hsvColor(h, 0.24f, 0.12f)
+    val darkSurface = if (isNeutral) Color(0xFF202328) else hsvColor(h, 0.24f, 0.17f)
+    val darkSurfVar = if (isNeutral) Color(0xFF2B2F36) else hsvColor(h, 0.25f, 0.23f)
+    val darkOutline = if (isNeutral) Color(0xFF393E47) else hsvColor(h, 0.24f, 0.29f)
+    val darkContainer = if (isNeutral) Color(0xFF343942) else hsvColor(h, 0.38f, 0.32f)
+
+    return StudioThemeOption(
+        id = "$CUSTOM_THEME_PREFIX$clean",
+        label = "#$clean",
+        swatch = lightStageTop,
+        swatchAccent = lightPrimary,
+        lightColors = lightColorScheme(
+            primary = lightPrimary,
+            onPrimary = lightOnPrimary,
+            primaryContainer = lightContainer,
+            onPrimaryContainer = lightInk,
+            secondary = if (isNeutral) Color(0xFF8C95A6) else hsvColor(h + 24f, 0.45f, 0.82f),
+            onSecondary = lightInk,
+            secondaryContainer = lightSurfVar,
+            onSecondaryContainer = lightInk,
+            tertiary = MintActive,
+            background = lightStageBottom,
+            onBackground = lightInk,
+            surface = Color.White,
+            onSurface = lightInk,
+            surfaceVariant = lightSurfVar,
+            onSurfaceVariant = lightSubInk,
+            outline = lightOutline,
+            outlineVariant = lightOutline,
+            error = Color(0xFFD64545),
+            onError = Color.White
+        ),
+        darkColors = darkColorScheme(
+            primary = darkPrimary,
+            onPrimary = darkOnPrimary,
+            primaryContainer = darkContainer,
+            onPrimaryContainer = Color(0xFFF6F5FA),
+            secondary = if (isNeutral) Color(0xFFACB4C2) else hsvColor(h + 24f, 0.42f, 0.84f),
+            onSecondary = darkBg,
+            secondaryContainer = darkSurfVar,
+            onSecondaryContainer = Color(0xFFF6F5FA),
+            tertiary = Color(0xFF72D4A0),
+            background = darkBg,
+            onBackground = Color(0xFFF6F5FA),
+            surface = darkSurface,
+            onSurface = Color(0xFFF6F5FA),
+            surfaceVariant = darkSurfVar,
+            onSurfaceVariant = Color(0xFFB5B5C2),
+            outline = darkOutline,
+            outlineVariant = darkOutline,
+            error = Color(0xFFFF7A7A),
+            onError = Color(0xFF3F0B0B)
+        ),
+        lightStage = StagePalette(lightStageTop, lightStageBottom),
+        darkStage = StagePalette(darkStageTop, darkStageBottom)
+    )
+}
+
+fun findStudioTheme(themeId: String): StudioThemeOption {
+    extractCustomThemeHex(themeId)?.let { return buildCustomStudioTheme(it) }
+    return STUDIO_THEMES.firstOrNull { it.id == themeId } ?: STUDIO_THEMES.first()
+}
 
 @Composable
 fun PocketPawsTheme(

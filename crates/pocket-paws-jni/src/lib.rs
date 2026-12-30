@@ -155,8 +155,13 @@ mod android_jni {
             with_handle(handle, |h| {
                 let frame = h.engine.step(dt);
                 if frame.alpha > 0.01 {
+                    let preview_zoom = if h.engine.preview_mode {
+                        Some(h.engine.pet_size)
+                    } else {
+                        None
+                    };
                     if let Some(surf) = h.surface.as_mut() {
-                        surf.render(&frame.rig, &frame.sparks, frame.spark_view);
+                        surf.render(&frame.rig, &frame.sparks, frame.spark_view, preview_zoom);
                     }
                 }
                 [
@@ -339,6 +344,21 @@ mod android_jni {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeSetPowerColor(
+        mut env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        hex: JString,
+    ) {
+        if let Ok(s) = env.get_string(&hex) {
+            let color: String = s.into();
+            unsafe {
+                with_handle(handle, |h| h.engine.set_power_color(&color));
+            }
+        }
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeOnShake(
         _env: JNIEnv,
         _class: JClass,
@@ -479,6 +499,46 @@ mod android_jni {
     ) {
         unsafe {
             with_handle(handle, |h| h.engine.set_pet_size(size));
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeOrbitPreview(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        delta_yaw: jfloat,
+        delta_pitch: jfloat,
+    ) {
+        unsafe {
+            with_handle(handle, |h| h.engine.orbit_preview(delta_yaw, delta_pitch));
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeResetPreviewOrbit(
+        _env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+    ) {
+        unsafe {
+            with_handle(handle, |h| h.engine.reset_preview_orbit());
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_id_my_elkhair_pocketpaws_engine_NativePetBridge_nativeTriggerPreviewAction(
+        mut env: JNIEnv,
+        _class: JClass,
+        handle: jlong,
+        action: JString,
+    ) {
+        let Ok(act_str) = env.get_string(&action) else {
+            return;
+        };
+        let act_rust: String = act_str.into();
+        unsafe {
+            with_handle(handle, |h| h.engine.trigger_preview_action(&act_rust));
         }
     }
 

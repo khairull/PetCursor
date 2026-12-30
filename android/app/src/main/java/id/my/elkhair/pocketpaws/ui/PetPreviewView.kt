@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import id.my.elkhair.pocketpaws.engine.NativePetBridge
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -29,11 +31,17 @@ fun PetPreviewView(
     customStyleJson: String,
     toy: String,
     power: String,
+    powerColor: String,
     petSize: Float,
+    resetOrbitTrigger: Int = 0,
+    previewAction: String = "",
+    previewActionTrigger: Int = 0,
     modifier: Modifier = Modifier,
     onPetTapped: () -> Unit = {},
     onPetStroked: () -> Unit = {},
     onPetDoubleTapped: () -> Unit = {},
+    onOrbitChanged: (Boolean) -> Unit = {},
+    onPinchZoom: (Float) -> Unit = {},
     onSoundCue: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -43,15 +51,29 @@ fun PetPreviewView(
     val currentOnTapped by rememberUpdatedState(onPetTapped)
     val currentOnStroked by rememberUpdatedState(onPetStroked)
     val currentOnDoubleTapped by rememberUpdatedState(onPetDoubleTapped)
+    val currentOnOrbitChanged by rememberUpdatedState(onOrbitChanged)
+    val currentOnPinchZoom by rememberUpdatedState(onPinchZoom)
     val currentOnSoundCue by rememberUpdatedState(onSoundCue)
 
     LaunchedEffect(Unit) {
         holder.onSoundCue = { cue -> currentOnSoundCue(cue) }
     }
 
-    LaunchedEffect(styleId, customStyleJson, toy, power, petSize, nativeReady) {
+    LaunchedEffect(resetOrbitTrigger) {
+        if (resetOrbitTrigger > 0 && nativeReady) {
+            holder.resetOrbit()
+        }
+    }
+
+    LaunchedEffect(previewActionTrigger) {
+        if (previewActionTrigger > 0 && previewAction.isNotBlank() && nativeReady) {
+            holder.triggerAction(previewAction)
+        }
+    }
+
+    LaunchedEffect(styleId, customStyleJson, toy, power, powerColor, petSize, nativeReady) {
         if (nativeReady) {
-            holder.updateStyle(styleId, customStyleJson, toy, power, petSize)
+            holder.updateStyle(styleId, customStyleJson, toy, power, powerColor, petSize)
         }
     }
 
@@ -78,47 +100,88 @@ fun PetPreviewView(
             TextureView(context).apply {
                 isOpaque = false
                 val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                var downX = 0f
+                var downY = 0f
                 var prevX = 0f
                 var prevY = 0f
-                var rubDist = 0f
-                var isPetting = false
+                var isOrbiting = false
+                var isPinching = false
                 var lastTapUpMs = 0L
 
+                val scaleDetector = ScaleGestureDetector(
+                    context,
+                    object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                            isPinching = true
+                            isOrbiting = false
+                            return true
+                        }
+
+                        override fun onScale(detector: ScaleGestureDetector): Boolean {
+                            val factor = detector.scaleFactor
+                            if (factor.isFinite() && factor > 0.5f && factor < 2.0f) {
+                                currentOnPinchZoom(factor)
+                            }
+                            return true
+                        }
+                    }
+                )
+
                 setOnTouchListener { v, event ->
+                    scaleDetector.onTouchEvent(event)
+                    if (event.pointerCount >= 2 || scaleDetector.isInProgress) {
+                        if (!isPinching) {
+                            isPinching = true
+                            isOrbiting = false
+                        }
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        return@setOnTouchListener true
+                    }
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
+                            downX = event.x
+                            downY = event.y
                             prevX = event.x
                             prevY = event.y
-                            rubDist = 0f
-                            isPetting = false
+                            isOrbiting = false
+                            isPinching = false
                             v.parent?.requestDisallowInterceptTouchEvent(true)
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            val step = hypot(
-                                (event.x - prevX).toDouble(),
-                                (event.y - prevY).toDouble()
+                            if (isPinching) return@setOnTouchListener true
+                            val totalDist = hypot(
+                                (event.x - downX).toDouble(),
+                                (event.y - downY).toDouble()
                             ).toFloat()
+                            val stepDx = event.x - prevX
+                            val stepDy = event.y - prevY
                             prevX = event.x
                             prevY = event.y
-                            rubDist += step
-                            if (!isPetting && rubDist >= 14f * density) {
-                                isPetting = true
-                                rubDist = 0f
-                                holder.onPetStroke()
-                                currentOnStroked()
-                            } else if (isPetting && rubDist >= 18f * density) {
-                                rubDist = 0f
-                                holder.onPetStroke()
-                                currentOnStroked()
+
+                            if (!isOrbiting && totalDist >= 7f * density) {
+                                isOrbiting = true
+                                currentOnOrbitChanged(true)
+                            }
+                            if (isOrbiting) {
+                                // Smooth 1:1 360-degree turntable yaw + up/down tilt pitch!
+                                val deltaYaw = (stepDx / density) * 0.0135f
+                                val deltaPitch = (stepDy / density) * 0.0105f
+                                holder.orbit(deltaYaw, deltaPitch)
                             }
                             true
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             v.parent?.requestDisallowInterceptTouchEvent(false)
-                            val wasPetting = isPetting
-                            isPetting = false
-                            if (!wasPetting && event.actionMasked == MotionEvent.ACTION_UP) {
+                            val wasOrbiting = isOrbiting
+                            val wasPinching = isPinching
+                            isOrbiting = false
+                            isPinching = false
+
+                            if (wasPinching || wasOrbiting) {
+                                return@setOnTouchListener true
+                            }
+                            if (event.actionMasked == MotionEvent.ACTION_UP) {
                                 val nowUp = SystemClock.uptimeMillis()
                                 if (nowUp - lastTapUpMs <= 480L) {
                                     lastTapUpMs = 0L
@@ -138,14 +201,14 @@ fun PetPreviewView(
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                         if (!nativeReady) return
-                        val (bw, bh) = capBufferSize(width, height, 768)
+                        val (bw, bh) = capBufferSize(width, height, 1024)
                         st.setDefaultBufferSize(bw, bh)
-                        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                        holder.attach(st, bw, bh, density, styleId, customStyleJson, toy, power, petSize)
+                        val densityPx = resources.displayMetrics.density.coerceAtLeast(1f)
+                        holder.attach(st, bw, bh, densityPx, styleId, customStyleJson, toy, power, powerColor, petSize)
                     }
 
                     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
-                        val (bw, bh) = capBufferSize(width, height, 768)
+                        val (bw, bh) = capBufferSize(width, height, 1024)
                         st.setDefaultBufferSize(bw, bh)
                         holder.resize(bw, bh)
                     }
@@ -220,6 +283,7 @@ private class PreviewController {
         customStyleJson: String,
         toy: String,
         power: String,
+        powerColor: String,
         petSize: Float
     ) {
         workerHandler.post {
@@ -235,6 +299,7 @@ private class PreviewController {
             applyStyleLocked(styleId, customStyleJson)
             NativePetBridge.nativeSetToy(engineHandle, toy)
             NativePetBridge.nativeSetPower(engineHandle, power)
+            NativePetBridge.nativeSetPowerColor(engineHandle, powerColor)
             NativePetBridge.nativeSetPetSize(engineHandle, petSize)
             val s = Surface(st)
             surface = s
@@ -260,6 +325,7 @@ private class PreviewController {
         customStyleJson: String,
         toy: String,
         power: String,
+        powerColor: String,
         petSize: Float
     ) {
         workerHandler.post {
@@ -267,6 +333,7 @@ private class PreviewController {
                 applyStyleLocked(styleId, customStyleJson)
                 NativePetBridge.nativeSetToy(engineHandle, toy)
                 NativePetBridge.nativeSetPower(engineHandle, power)
+                NativePetBridge.nativeSetPowerColor(engineHandle, powerColor)
                 NativePetBridge.nativeSetPetSize(engineHandle, petSize)
             }
         }
@@ -300,6 +367,30 @@ private class PreviewController {
         workerHandler.post {
             if (engineHandle != 0L) {
                 NativePetBridge.nativeOnDoubleTap(engineHandle)
+            }
+        }
+    }
+
+    fun orbit(deltaYaw: Float, deltaPitch: Float) {
+        workerHandler.post {
+            if (engineHandle != 0L) {
+                NativePetBridge.nativeOrbitPreview(engineHandle, deltaYaw, deltaPitch)
+            }
+        }
+    }
+
+    fun resetOrbit() {
+        workerHandler.post {
+            if (engineHandle != 0L) {
+                NativePetBridge.nativeResetPreviewOrbit(engineHandle)
+            }
+        }
+    }
+
+    fun triggerAction(action: String) {
+        workerHandler.post {
+            if (engineHandle != 0L) {
+                NativePetBridge.nativeTriggerPreviewAction(engineHandle, action)
             }
         }
     }

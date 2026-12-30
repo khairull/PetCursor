@@ -92,6 +92,8 @@ object NativePetBridge {
 
     external fun nativeSetPower(handle: Long, power: String)
 
+    external fun nativeSetPowerColor(handle: Long, hex: String)
+
     external fun nativeOnShake(handle: Long)
 
     external fun nativeOnNotification(handle: Long)
@@ -115,6 +117,12 @@ object NativePetBridge {
     external fun nativeOnDragEnd(handle: Long)
 
     external fun nativeSetPetSize(handle: Long, size: Float)
+
+    external fun nativeOrbitPreview(handle: Long, deltaYaw: Float, deltaPitch: Float)
+
+    external fun nativeResetPreviewOrbit(handle: Long)
+
+    external fun nativeTriggerPreviewAction(handle: Long, action: String)
 
     external fun nativeSetStyleId(handle: Long, id: String): Boolean
 

@@ -135,7 +135,7 @@ impl Default for Lang {
 impl Lang {
     pub fn new() -> Self {
         let english = Language::parse(
-            include_str!("../../../assets/Languages/en.json"),
+            include_str!("../../../android/app/src/main/assets/languages/en.json"),
             "en",
             None,
         )
@@ -143,7 +143,7 @@ impl Lang {
 
         let shipped = [(
             "id",
-            include_str!("../../../assets/Languages/id.json"),
+            include_str!("../../../android/app/src/main/assets/languages/id.json"),
         )];
 
         let mut others = Vec::new();

@@ -129,6 +129,7 @@ class PetOverlayService : Service() {
     private var lastCanvasW = -1
     private var lastCanvasH = -1
     private var lastAppliedAlpha = -1f
+    private var lastTvTouchable = false
 
     private var shakeDetector: ShakeDetector? = null
     @Volatile
@@ -412,6 +413,7 @@ class PetOverlayService : Service() {
             NativePetBridge.nativeSetAutoRoaming(engineHandle, s.autoRoaming)
             NativePetBridge.nativeSetToy(engineHandle, s.toy)
             NativePetBridge.nativeSetPower(engineHandle, s.power)
+            NativePetBridge.nativeSetPowerColor(engineHandle, s.powerColor)
             NativePetBridge.nativeSetUserHidden(engineHandle, s.petHidden)
         }
 
@@ -424,30 +426,36 @@ class PetOverlayService : Service() {
             1.0f
         }
 
-        // 1) Compact pet-sized non-touchable TextureView attached directly to WindowManager
-        // -> Leaves >85% of the screen completely unobscured so GitHub, Settings, Banking,
-        //    and all filterTouchesWhenObscured / Android 12+ apps remain 100% clickable!
+        // Android 12+ (API 31+) clamps alpha of FLAG_NOT_TOUCHABLE overlays to 0.8f max.
+        // When user wants 100% solid pet (petOpacity >= 0.99f), we omit FLAG_NOT_TOUCHABLE on the
+        // compact pet-sized TextureView so SurfaceFlinger renders true 1.0f solid opacity (while
+        // leaving >85% of the screen completely unobscured). When user enables Transparency (<= 80%),
+        // we restore FLAG_NOT_TOUCHABLE so touches pass right through the pet box to apps underneath!
+        val initialOpacity = currentSettings.petOpacity.coerceIn(0.5f, 1.0f)
+        val initialSolid = initialOpacity >= 0.99f
         val startX = (dm.widthPixels - defaultBoxPx) / 2
         val startY = (dm.heightPixels * 0.6f).roundToInt()
+        val baseTvFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         val tvParams = WindowManager.LayoutParams(
             defaultBoxPx,
             defaultBoxPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            if (initialSolid) baseTvFlags else (baseTvFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = startX
             y = startY
-            alpha = maxSafeOverlayAlpha
+            alpha = initialOpacity
         }
         textureViewParams = tvParams
+        lastTvTouchable = initialSolid
 
         val tv = TextureView(this).apply {
             isOpaque = false
+            setOnTouchListener { _, event -> handlePetTouch(event) }
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                     val (bw, bh) = capBufferSize(width, height, 768)
@@ -489,7 +497,7 @@ class PetOverlayService : Service() {
         lastWinY = startY
         lastCanvasW = defaultBoxPx
         lastCanvasH = defaultBoxPx
-        lastAppliedAlpha = maxSafeOverlayAlpha
+        lastAppliedAlpha = initialOpacity
         textureView = tv
         windowManager.addView(tv, tvParams)
 
@@ -781,7 +789,9 @@ class PetOverlayService : Service() {
         val nx = winX.roundToInt()
         val ny = winY.roundToInt()
         val hidden = alpha < 0.05f
-        val effAlpha = if (hidden) 0f else (alpha * maxSafeOverlayAlpha).coerceIn(0f, maxSafeOverlayAlpha)
+        val userOpacity = currentSettings.petOpacity.coerceIn(0.5f, 1.0f)
+        val wantSolid = !hidden && userOpacity >= 0.99f
+        val effAlpha = if (hidden) 0f else (alpha * userOpacity).coerceIn(0f, 1.0f)
 
         val targetVis = if (hidden) View.INVISIBLE else View.VISIBLE
         if (tv.visibility != targetVis) {
@@ -790,19 +800,26 @@ class PetOverlayService : Service() {
 
         val sizeChanged = winW != lastCanvasW || winH != lastCanvasH
         val posChanged = nx != lastWinX || ny != lastWinY
-        val alphaChanged = abs(effAlpha - lastAppliedAlpha) >= 0.02f || (effAlpha == 0f && lastAppliedAlpha != 0f)
+        val alphaChanged = abs(effAlpha - lastAppliedAlpha) >= 0.015f || (effAlpha == 0f && lastAppliedAlpha != 0f)
+        val touchableChanged = wantSolid != lastTvTouchable
 
-        if (sizeChanged || posChanged || alphaChanged) {
+        if (sizeChanged || posChanged || alphaChanged || touchableChanged) {
             tvParams.x = nx
             tvParams.y = ny
             tvParams.width = winW
             tvParams.height = winH
             tvParams.alpha = effAlpha
+            if (wantSolid) {
+                tvParams.flags = tvParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                tvParams.flags = tvParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
             lastWinX = nx
             lastWinY = ny
             lastCanvasW = winW
             lastCanvasH = winH
             lastAppliedAlpha = effAlpha
+            lastTvTouchable = wantSolid
             runCatching { windowManager.updateViewLayout(tv, tvParams) }
 
             if (sizeChanged) {
@@ -889,6 +906,7 @@ class PetOverlayService : Service() {
                         NativePetBridge.nativeSetAutoRoaming(engineHandle, settings.autoRoaming)
                         NativePetBridge.nativeSetToy(engineHandle, settings.toy)
                         NativePetBridge.nativeSetPower(engineHandle, settings.power)
+                        NativePetBridge.nativeSetPowerColor(engineHandle, settings.powerColor)
                         NativePetBridge.nativeSetFullscreenHidden(engineHandle, hideFs)
                         NativePetBridge.nativeSetUserHidden(engineHandle, settings.petHidden)
                     }

@@ -2104,7 +2104,7 @@ impl StudioApp {
                         (Accessory::Kopiah, self.t("Kopiah", "Kopiah")),
                         (Accessory::Cape, self.t("Cape", "Jubah")),
                         (Accessory::Orange, self.t("Orange", "Jeruk")),
-                        (Accessory::Glasses, self.t("Glasses", "Kacamata")),
+                        (Accessory::GlassesRound, self.t("Glasses", "Kacamata")),
                         (Accessory::Crown, self.t("Crown", "Mahkota")),
                         (Accessory::Scarf, self.t("Scarf", "Syal")),
                     ];

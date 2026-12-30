@@ -160,7 +160,13 @@ impl AndroidWgpuSurface {
         self.surface.configure(self.renderer.device(), &self.config);
     }
 
-    pub fn render(&mut self, frame: &RigFrame, sparks: &[cat_core::Spark], spark_view: glam::Vec4) {
+    pub fn render(
+        &mut self,
+        frame: &RigFrame,
+        sparks: &[cat_core::Spark],
+        spark_view: glam::Vec4,
+        preview_zoom: Option<f32>,
+    ) {
         let output = match self.surface.get_current_texture() {
             Ok(tex) => tex,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -179,16 +185,32 @@ impl AndroidWgpuSurface {
         let fit_scale = (self.config.width as f32 / cat_core::Rig::CANVAS_W)
             .min(self.config.height as f32 / cat_core::Rig::CANVAS_H)
             .max(0.25);
+
+        let (scale, ox, oy, eff_spark_view) = if let Some(z) = preview_zoom {
+            let zoom = z.clamp(0.65, 2.8);
+            let s = (fit_scale * zoom).max(0.25);
+            let view_w = self.config.width as f32 / s;
+            let view_h = self.config.height as f32 / s;
+            // Center on pet's visual body heart so zooming keeps head, paws, ears & sparks framed
+            let cx = cat_core::Rig::ORIGIN_X;
+            let cy = 90.0_f32;
+            let origin_x = cx - view_w * 0.5;
+            let origin_y = cy - view_h * 0.5;
+            (s, origin_x, origin_y, glam::Vec4::new(origin_x, origin_y, view_w, view_h))
+        } else {
+            (fit_scale, 0.0, 0.0, spark_view)
+        };
+
         self.renderer.render_to_view_with_sparks(
             frame,
             sparks,
-            spark_view,
+            eff_spark_view,
             &view,
             self.config.width,
             self.config.height,
-            fit_scale,
-            0.0,
-            0.0,
+            scale,
+            ox,
+            oy,
         );
         output.present();
     }
